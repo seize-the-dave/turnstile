@@ -134,6 +134,7 @@ func main() {
 		CIBA:       cibaStore,
 		Generator:  gen,
 		Auth:       memory.FixedAuthenticator{Owner: "demo-user"},
+		Assertions: assertions,
 		Clock:      clock,
 		Config:     cfg,
 		Issuer:     *issuer,

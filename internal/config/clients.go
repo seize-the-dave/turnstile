@@ -41,6 +41,7 @@ type ClientEntry struct {
 	RequiredAMR                     []string `json:"required_amr,omitempty"`
 	BackchannelTokenDeliveryMode    string   `json:"backchannel_token_delivery_mode,omitempty"` // poll | ping | push
 	BackchannelUserCode             bool     `json:"backchannel_user_code,omitempty"`
+	FAPICIBA                        bool     `json:"fapi_ciba,omitempty"`
 }
 
 // LoadClientStore reads a JSON clients file into an in-memory ClientStore.
@@ -153,6 +154,7 @@ func (e *ClientEntry) toClient() (*oauth2.Client, error) {
 		RequiredAMR:                     oauth2.NormalizeAMR(e.RequiredAMR),
 		BackchannelTokenDeliveryMode:    deliveryMode,
 		BackchannelUserCode:             e.BackchannelUserCode,
+		FAPICIBA:                        e.FAPICIBA,
 	}, nil
 }
 

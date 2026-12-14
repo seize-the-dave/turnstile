@@ -15,9 +15,10 @@ type AuthorizationServerMetadata struct {
 	RevocationEndpoint                         string   `json:"revocation_endpoint,omitempty"`
 	IntrospectionEndpoint                      string   `json:"introspection_endpoint,omitempty"`
 	DeviceAuthorizationEndpoint                string   `json:"device_authorization_endpoint,omitempty"`
-	BackchannelAuthenticationEndpoint          string   `json:"backchannel_authentication_endpoint,omitempty"`
-	BackchannelTokenDeliveryModesSupported     []string `json:"backchannel_token_delivery_modes_supported,omitempty"`
-	BackchannelUserCodeParameterSupported      bool     `json:"backchannel_user_code_parameter_supported,omitempty"`
+	BackchannelAuthenticationEndpoint                       string   `json:"backchannel_authentication_endpoint,omitempty"`
+	BackchannelTokenDeliveryModesSupported                  []string `json:"backchannel_token_delivery_modes_supported,omitempty"`
+	BackchannelAuthenticationRequestSigningAlgValuesSupported []string `json:"backchannel_authentication_request_signing_alg_values_supported,omitempty"`
+	BackchannelUserCodeParameterSupported                   bool     `json:"backchannel_user_code_parameter_supported,omitempty"`
 	PushedAuthorizationRequestEndpoint         string   `json:"pushed_authorization_request_endpoint,omitempty"`
 	RegistrationEndpoint                       string   `json:"registration_endpoint,omitempty"`
 	RequestObjectSigningAlgValuesSupported     []string `json:"request_object_signing_alg_values_supported,omitempty"`
@@ -70,6 +71,10 @@ func BuildAuthorizationServerMetadata(issuer string) AuthorizationServerMetadata
 		BackchannelAuthenticationEndpoint:  base + "/bc_authorize",
 		BackchannelTokenDeliveryModesSupported: []string{
 			CIBADeliveryPoll,
+		},
+		BackchannelAuthenticationRequestSigningAlgValuesSupported: []string{
+			"RS256", "RS384", "RS512",
+			"ES256", "ES384", "ES512",
 		},
 		BackchannelUserCodeParameterSupported: true,
 		PushedAuthorizationRequestEndpoint:    base + "/par",
@@ -132,9 +137,10 @@ type OpenIDProviderMetadata struct {
 	RevocationEndpoint                         string   `json:"revocation_endpoint,omitempty"`
 	IntrospectionEndpoint                      string   `json:"introspection_endpoint,omitempty"`
 	DeviceAuthorizationEndpoint                string   `json:"device_authorization_endpoint,omitempty"`
-	BackchannelAuthenticationEndpoint          string   `json:"backchannel_authentication_endpoint,omitempty"`
-	BackchannelTokenDeliveryModesSupported     []string `json:"backchannel_token_delivery_modes_supported,omitempty"`
-	BackchannelUserCodeParameterSupported      bool     `json:"backchannel_user_code_parameter_supported,omitempty"`
+	BackchannelAuthenticationEndpoint                       string   `json:"backchannel_authentication_endpoint,omitempty"`
+	BackchannelTokenDeliveryModesSupported                  []string `json:"backchannel_token_delivery_modes_supported,omitempty"`
+	BackchannelAuthenticationRequestSigningAlgValuesSupported []string `json:"backchannel_authentication_request_signing_alg_values_supported,omitempty"`
+	BackchannelUserCodeParameterSupported                   bool     `json:"backchannel_user_code_parameter_supported,omitempty"`
 	PushedAuthorizationRequestEndpoint         string   `json:"pushed_authorization_request_endpoint,omitempty"`
 	RegistrationEndpoint                       string   `json:"registration_endpoint,omitempty"`
 	ResponseTypesSupported                     []string `json:"response_types_supported"`
@@ -177,8 +183,9 @@ func BuildOpenIDProviderMetadata(issuer string, idTokenAlgs []string) OpenIDProv
 		IntrospectionEndpoint:                      as.IntrospectionEndpoint,
 		DeviceAuthorizationEndpoint:                as.DeviceAuthorizationEndpoint,
 		BackchannelAuthenticationEndpoint:          as.BackchannelAuthenticationEndpoint,
-		BackchannelTokenDeliveryModesSupported:     as.BackchannelTokenDeliveryModesSupported,
-		BackchannelUserCodeParameterSupported:      as.BackchannelUserCodeParameterSupported,
+		BackchannelTokenDeliveryModesSupported:                    as.BackchannelTokenDeliveryModesSupported,
+		BackchannelAuthenticationRequestSigningAlgValuesSupported: as.BackchannelAuthenticationRequestSigningAlgValuesSupported,
+		BackchannelUserCodeParameterSupported:                     as.BackchannelUserCodeParameterSupported,
 		PushedAuthorizationRequestEndpoint:         as.PushedAuthorizationRequestEndpoint,
 		RegistrationEndpoint:                       as.RegistrationEndpoint,
 		ResponseTypesSupported:                     as.ResponseTypesSupported,

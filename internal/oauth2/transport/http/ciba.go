@@ -26,16 +26,22 @@ func (s *Server) handleBackchannelAuthentication(w http.ResponseWriter, r *http.
 	}
 	basicID, basicSecret, _ := service.ParseBasicAuth(r.Header.Get("Authorization"))
 	req := service.CIBARequest{
-		ClientID:       params.Get("client_id"),
-		ClientSecret:   params.Get("client_secret"),
-		Scope:          oauth2.ParseScope(params.Get("scope")),
-		LoginHint:      params.Get("login_hint"),
-		IDTokenHint:    params.Get("id_token_hint"),
-		LoginHintToken: params.Get("login_hint_token"),
-		BindingMessage: params.Get("binding_message"),
-		UserCode:       params.Get("user_code"),
-		Resources:      params["resource"],
-		Nonce:          params.Get("nonce"),
+		ClientID:            params.Get("client_id"),
+		ClientSecret:        params.Get("client_secret"),
+		ClientAssertion:     params.Get("client_assertion"),
+		ClientAssertionType: params.Get("client_assertion_type"),
+		Request:             params.Get("request"),
+		Scope:               oauth2.ParseScope(params.Get("scope")),
+		LoginHint:           params.Get("login_hint"),
+		IDTokenHint:         params.Get("id_token_hint"),
+		LoginHintToken:      params.Get("login_hint_token"),
+		BindingMessage:      params.Get("binding_message"),
+		UserCode:            params.Get("user_code"),
+		Resources:           params["resource"],
+		Nonce:               params.Get("nonce"),
+	}
+	if r.TLS != nil && len(r.TLS.PeerCertificates) > 0 {
+		req.ClientCertificate = r.TLS.PeerCertificates[0]
 	}
 	if raw := params.Get("requested_expiry"); raw != "" {
 		sec, errExp := strconv.Atoi(raw)

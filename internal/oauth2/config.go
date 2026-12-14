@@ -11,6 +11,7 @@ type ServerConfig struct {
 	DevicePollInterval   time.Duration
 	CIBAAuthReqTTL       time.Duration
 	CIBAPollInterval     time.Duration
+	FAPICIBA             bool
 	PARTTL               time.Duration
 	IDTokenTTL           time.Duration
 }

@@ -310,7 +310,7 @@ func (s *TokenService) issueTokens(ctx context.Context, client *oauth2.Client, s
 	}
 	x5t := ""
 	// Prefer DPoP binding when both are present; otherwise bind to mTLS cert when requested/presented.
-	if jkt == "" && clientCert != nil && (client.TLSCertificateBoundAccessTokens || client.UsesMTLSClientAuth()) {
+	if jkt == "" && clientCert != nil && (client.TLSCertificateBoundAccessTokens || client.UsesMTLSClientAuth() || client.FAPICIBA || s.Config.FAPICIBA) {
 		x5t = oauth2.CertificateSHA256Thumbprint(clientCert)
 	}
 
@@ -592,6 +592,16 @@ func (s *TokenService) cibaGrant(ctx context.Context, span telemetry.Span, req o
 		err := oauth2.NewError(oauth2.ErrUnauthorizedClient, "grant not allowed")
 		recordSpanError(span, err)
 		return nil, err
+	}
+	if s.Config.FAPICIBA || client.FAPICIBA {
+		if err := oauth2.ValidateFAPICIBAClient(client); err != nil {
+			recordSpanError(span, err)
+			return nil, err
+		}
+		if err := oauth2.ValidateFAPICIBASenderConstrained(req.DPoP, req.ClientCertificate); err != nil {
+			recordSpanError(span, err)
+			return nil, err
+		}
 	}
 	if req.AuthReqID == "" {
 		err := oauth2.NewError(oauth2.ErrInvalidRequest, "auth_req_id is required")
