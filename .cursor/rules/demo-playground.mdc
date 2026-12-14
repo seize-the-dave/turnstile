@@ -1,0 +1,11 @@
+---
+description: Keep cmd/demo playground in sync when changing the OAuth AS
+alwaysApply: true
+---
+
+When modifying OAuth/OIDC authorization server behavior (`internal/oauth2/**`, `cmd/authserver`, discovery metadata, grants, tokens, or `configs/clients.example.json` / `configs/issuers.example.json`):
+
+1. Read and follow [AGENTS.md](../AGENTS.md) — update the playground (`cmd/demo`, `internal/demo/**`) and the feature checklist table when capabilities change.
+2. Keep the demo **Go-only** (embedded static UI); do not add a separate npm frontend.
+3. Preserve demo-client redirect URIs on port **9000** and resource identifier **https://api.example.com** unless intentionally migrating the whole demo stack.
+4. Add focused tests under `internal/demo/` for new playground or RS helpers.

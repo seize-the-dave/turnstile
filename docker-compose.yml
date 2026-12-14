@@ -11,3 +11,18 @@ services:
       - :8080
       - -issuers-file
       - /etc/turnstile/issuers.example.json
+
+  demo:
+    image: turnstile:demo
+    depends_on:
+      - authserver
+    ports:
+      - "9000:9000"
+    entrypoint: ["/demo"]
+    command:
+      - -addr
+      - :9000
+      - -issuer
+      - http://127.0.0.1:8080
+      - -public-url
+      - http://127.0.0.1:9000

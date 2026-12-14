@@ -53,6 +53,24 @@ Loaded from [`configs/clients.example.json`](configs/clients.example.json):
 
 Also included: `tv-device` (device grant) and `native-app` (RFC 8252 public + PKCE).
 
+### Demo playground (web client + resource server)
+
+[`cmd/demo`](cmd/demo) serves an embedded OAuth/OIDC playground and a protected API on port **9000**:
+
+```bash
+# Terminal 1 — authorization server
+go run ./cmd/authserver -addr :8080
+
+# Terminal 2 — playground + resource server
+go run ./cmd/demo -addr :9000 -issuer http://localhost:8080
+```
+
+Open [http://localhost:9000](http://localhost:9000) to exercise authorization code (+ PKCE/PAR), token refresh/revoke, UserInfo, logout, client credentials, device and CIBA flows, token exchange, DCR, introspection, discovery, and RS routes (`/api/me`, `/api/step-up`, RFC 9728 metadata).
+
+JWT access tokens use audience `https://api.example.com` (logical resource id); the HTTP API is under `http://localhost:9000/api/*`.
+
+When adding AS features, keep the playground in sync per [AGENTS.md](AGENTS.md).
+
 ## Docker demo
 
 Run the authorization server in a container with example clients and signing keys mounted from [`configs/`](configs/). Requires Docker with Compose.
@@ -68,7 +86,7 @@ curl -s http://127.0.0.1:8080/health
 curl -s http://127.0.0.1:8080/.well-known/openid-configuration | jq .
 ```
 
-The Compose service publishes port `8080` and loads [`configs/issuers.example.json`](configs/issuers.example.json) (inline clients, keys, and host allowlist).
+The Compose file runs the authorization server on port `8080` and the playground on port `9000` (loads [`configs/issuers.example.json`](configs/issuers.example.json)).
 
 > **Demo only:** stores are in-memory inside the container. Restarting the container clears authorization codes and tokens. Do not use this layout for production (see [Production](#production)).
 

@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Turnstile OAuth Playground</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <header>
+    <h1>Turnstile OAuth Playground</h1>
+    <div class="meta" id="issuer-meta">Loading…</div>
+  </header>
+  <div class="layout">
+    <nav id="tabs"></nav>
+    <main>
+      <h3 id="panel-title"></h3>
+      <div class="session-box" id="session-box">No active session tokens.</div>
+      <div id="panels"></div>
+    </main>
+    <aside class="trace">
+      <h3>HTTP trace</h3>
+      <pre class="trace" id="trace">—</pre>
+    </aside>
+  </div>
+  <script src="/static/app.js"></script>
+</body>
+</html>
