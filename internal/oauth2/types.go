@@ -106,6 +106,8 @@ type Client struct {
 	BackchannelTokenDeliveryMode string
 	// BackchannelUserCode enables the optional user_code parameter on CIBA requests.
 	BackchannelUserCode bool
+	// FAPICIBA enforces FAPI CIBA Profile constraints for this client.
+	FAPICIBA bool
 }
 
 // UsesJWTAccessTokens reports whether the client should receive RFC 9068 JWT access tokens.

@@ -44,6 +44,9 @@ func TestBuildAuthorizationServerMetadata(t *testing.T) {
 	if m.BackchannelAuthenticationEndpoint != "https://as.example.com/bc_authorize" {
 		t.Fatalf("ciba %q", m.BackchannelAuthenticationEndpoint)
 	}
+	if len(m.BackchannelAuthenticationRequestSigningAlgValuesSupported) == 0 {
+		t.Fatal("expected backchannel_authentication_request_signing_alg_values_supported")
+	}
 	if m.JWKSURI != "https://as.example.com/.well-known/jwks.json" {
 		t.Fatalf("jwks_uri %q", m.JWKSURI)
 	}

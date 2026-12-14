@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"crypto/x509"
 	"fmt"
 	"strings"
 	"time"
@@ -18,6 +19,7 @@ type CIBAService struct {
 	CIBA       oauth2.CIBAStore
 	Generator  oauth2.TokenGenerator
 	Auth       oauth2.ResourceOwnerAuthenticator
+	Assertions *oauth2.AssertionRegistry
 	Clock      oauth2.Clock
 	Config     oauth2.ServerConfig
 	Issuer     string
@@ -26,17 +28,21 @@ type CIBAService struct {
 
 // CIBARequest is a backchannel authentication request (OpenID CIBA Core §7.1).
 type CIBARequest struct {
-	ClientID       string
-	ClientSecret   string
-	Scope          oauth2.Scope
-	LoginHint      string
-	IDTokenHint    string
-	LoginHintToken string
-	BindingMessage string
-	UserCode       string
-	RequestedExpiry int
-	Resources      []string
-	Nonce          string
+	ClientID            string
+	ClientSecret        string
+	ClientAssertion     string
+	ClientAssertionType string
+	ClientCertificate   *x509.Certificate
+	Request             string
+	Scope               oauth2.Scope
+	LoginHint           string
+	IDTokenHint         string
+	LoginHintToken      string
+	BindingMessage      string
+	UserCode            string
+	RequestedExpiry     int
+	Resources           []string
+	Nonce               string
 }
 
 // RequestBackchannelAuth starts a CIBA authentication (poll delivery).
@@ -45,12 +51,14 @@ func (s *CIBAService) RequestBackchannelAuth(ctx context.Context, req CIBAReques
 	ctx, span := tr.Start(ctx, "CIBAService.RequestBackchannelAuth")
 	defer span.End()
 
-	authReq := oauth2.TokenRequest{ClientID: req.ClientID, ClientSecret: req.ClientSecret}
-	if authReq.ClientID == "" {
-		authReq.ClientID = basicID
-		authReq.ClientSecret = basicSecret
+	authReq := oauth2.TokenRequest{
+		ClientID:            req.ClientID,
+		ClientSecret:        req.ClientSecret,
+		ClientAssertion:     req.ClientAssertion,
+		ClientAssertionType: req.ClientAssertionType,
+		ClientCertificate:   req.ClientCertificate,
 	}
-	client, err := authenticateClientStatic(ctx, s.Clients, authReq, basicID, basicSecret)
+	client, err := authenticateClientWithAssertions(ctx, s.Clients, s.Assertions, s.Issuer, authReq, basicID, basicSecret)
 	if err != nil {
 		recordSpanError(span, err)
 		return nil, err
@@ -60,10 +68,38 @@ func (s *CIBAService) RequestBackchannelAuth(ctx context.Context, req CIBAReques
 		recordSpanError(span, err)
 		return nil, err
 	}
+	fapiMode := s.Config.FAPICIBA || client.FAPICIBA
+	if fapiMode {
+		if err := oauth2.ValidateFAPICIBAClient(client); err != nil {
+			recordSpanError(span, err)
+			return nil, err
+		}
+		if strings.TrimSpace(req.Request) == "" {
+			err := oauth2.NewError(oauth2.ErrInvalidRequest, "FAPI CIBA requires a signed request object")
+			recordSpanError(span, err)
+			return nil, err
+		}
+	}
 	if !client.AllowsCIBADelivery(oauth2.CIBADeliveryPoll) {
 		err := oauth2.NewError(oauth2.ErrUnauthorizedClient, "only poll backchannel_token_delivery_mode is supported")
 		recordSpanError(span, err)
 		return nil, err
+	}
+	if strings.TrimSpace(req.Request) != "" {
+		claims, errObj := oauth2.ExpandCIBARequestObject(req.Request, client, s.Issuer, s.Clock.Now(), fapiMode)
+		if errObj != nil {
+			recordSpanError(span, errObj)
+			return nil, errObj
+		}
+		req.Scope = claims.Scope
+		req.LoginHint = claims.LoginHint
+		req.IDTokenHint = claims.IDTokenHint
+		req.LoginHintToken = claims.LoginHintToken
+		req.BindingMessage = claims.BindingMessage
+		req.UserCode = claims.UserCode
+		req.RequestedExpiry = claims.RequestedExpiry
+		req.Resources = claims.Resources
+		req.Nonce = claims.Nonce
 	}
 	if strings.TrimSpace(req.LoginHint) == "" && strings.TrimSpace(req.IDTokenHint) == "" && strings.TrimSpace(req.LoginHintToken) == "" {
 		err := oauth2.NewError(oauth2.ErrInvalidRequest, "login_hint, id_token_hint, or login_hint_token is required")
