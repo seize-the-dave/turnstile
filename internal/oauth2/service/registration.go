@@ -257,6 +257,12 @@ func buildRegisteredClient(req oauth2.RegistrationRequest, existingID string, is
 			return nil, "", oauth2.NewError(oauth2.ErrInvalidRedirectURI, err.Error())
 		}
 	}
+	postLogout := append([]string(nil), req.PostLogoutRedirectURIs...)
+	for _, uri := range postLogout {
+		if err := oauth2.ValidateRegisteredRedirectURI(uri, appType); err != nil {
+			return nil, "", oauth2.NewError(oauth2.ErrInvalidClientMetadata, "post_logout_redirect_uris: "+err.Error())
+		}
+	}
 
 	scope := oauth2.ParseScope(req.Scope)
 	if len(scope) == 0 {
@@ -282,13 +288,14 @@ func buildRegisteredClient(req oauth2.RegistrationRequest, existingID string, is
 	}
 
 	return &oauth2.Client{
-		ID:                      clientID,
-		SecretHash:              secretHash,
-		Type:                    ctype,
-		ApplicationType:         appType,
-		RedirectURIs:            redirects,
-		GrantTypes:              grants,
-		Scopes:                  scope,
+		ID:                     clientID,
+		SecretHash:             secretHash,
+		Type:                   ctype,
+		ApplicationType:        appType,
+		RedirectURIs:           redirects,
+		PostLogoutRedirectURIs: postLogout,
+		GrantTypes:             grants,
+		Scopes:                 scope,
 		TokenEndpointAuthMethod: authMethod,
 		ClientIDIssuedAt:        issuedAt,
 		ClientName:              strings.TrimSpace(req.ClientName),
@@ -311,6 +318,7 @@ func registrationResponseFromClient(client *oauth2.Client, plainSecret, regToken
 		RegistrationAccessToken: regToken,
 		RegistrationClientURI:   registrationClientURI(issuer, client.ID),
 		RedirectURIs:            append([]string(nil), client.RedirectURIs...),
+		PostLogoutRedirectURIs:  append([]string(nil), client.PostLogoutRedirectURIs...),
 		TokenEndpointAuthMethod: effectiveAuthMethod(client),
 		GrantTypes:              grantTypesToStrings(client.GrantTypes),
 		ResponseTypes:           responseTypesForGrants(client.GrantTypes),

@@ -21,6 +21,7 @@ type Instance struct {
 	CIBA                      *service.CIBAService
 	PAR                       *service.PARService
 	Registration              *service.RegistrationService
+	Logout                    *service.LogoutService
 	Keys                      *jwa.KeySet
 	ProtectedResources        []string
 	ProtectedResourceMetadata []oauth2.ProtectedResourceMetadata
@@ -139,6 +140,13 @@ func NewInstance(opts BuildOptions) (*Instance, error) {
 		Policy:     opts.RegistrationPolicy,
 		Instrument: opts.Instrument,
 	}
+	logoutSvc := &service.LogoutService{
+		Clients:    opts.ClientStore,
+		Tokens:     tokenStore,
+		Keys:       opts.Keys,
+		Issuer:     opts.Issuer,
+		Instrument: opts.Instrument,
+	}
 
 	return &Instance{
 		Issuer:                    opts.Issuer,
@@ -148,6 +156,7 @@ func NewInstance(opts BuildOptions) (*Instance, error) {
 		CIBA:                      cibaSvc,
 		PAR:                       parSvc,
 		Registration:              registrationSvc,
+		Logout:                    logoutSvc,
 		Keys:                      opts.Keys,
 		ProtectedResources:        append([]string(nil), opts.ProtectedResources...),
 		ProtectedResourceMetadata: append([]oauth2.ProtectedResourceMetadata(nil), opts.ProtectedResourceMetadata...),

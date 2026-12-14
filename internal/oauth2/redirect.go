@@ -98,6 +98,23 @@ func (c *Client) AllowsRedirectURI(redirectURI string) bool {
 	return false
 }
 
+// AllowsPostLogoutRedirectURI returns true if uri is a registered post-logout redirect URI.
+// Matching rules mirror AllowsRedirectURI (exact match, loopback any-port).
+func (c *Client) AllowsPostLogoutRedirectURI(uri string) bool {
+	if c == nil {
+		return false
+	}
+	for _, registered := range c.PostLogoutRedirectURIs {
+		if registered == uri {
+			return true
+		}
+		if matchLoopbackRedirect(registered, uri) {
+			return true
+		}
+	}
+	return false
+}
+
 func matchLoopbackRedirect(registered, requested string) bool {
 	reg, err1 := url.Parse(registered)
 	req, err2 := url.Parse(requested)

@@ -55,6 +55,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("DELETE /register/{client_id}", s.wrap(s.withIssuer(s.handleRegisterClient)))
 	mux.Handle("GET /userinfo", s.wrap(s.withIssuer(s.handleUserInfo)))
 	mux.Handle("POST /userinfo", s.wrap(s.withIssuer(s.handleUserInfo)))
+	mux.Handle("GET /logout", s.wrap(s.withIssuer(s.handleLogout)))
+	mux.Handle("POST /logout", s.wrap(s.withIssuer(s.handleLogout)))
 	mux.Handle("GET /.well-known/openid-configuration", s.wrap(s.withIssuer(s.handleOpenIDConfiguration)))
 
 	h := http.Handler(mux)

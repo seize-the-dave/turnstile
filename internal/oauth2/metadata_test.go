@@ -64,6 +64,9 @@ func TestBuildOpenIDProviderMetadata(t *testing.T) {
 	if m.UserInfoEndpoint != "https://op.example.com/userinfo" {
 		t.Fatalf("userinfo %q", m.UserInfoEndpoint)
 	}
+	if m.EndSessionEndpoint != "https://op.example.com/logout" {
+		t.Fatalf("end_session %q", m.EndSessionEndpoint)
+	}
 	if m.JWKSURI != "https://op.example.com/.well-known/jwks.json" {
 		t.Fatalf("jwks_uri %q", m.JWKSURI)
 	}
