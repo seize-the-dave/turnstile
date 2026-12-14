@@ -68,7 +68,7 @@ curl -s http://127.0.0.1:8080/health
 curl -s http://127.0.0.1:8080/.well-known/openid-configuration | jq .
 ```
 
-The Compose service publishes port `8080`, sets `-issuer http://127.0.0.1:8080`, and uses the same demo client registry as the Quick start.
+The Compose service publishes port `8080` and loads [`configs/issuers.example.json`](configs/issuers.example.json) (inline clients, keys, and host allowlist).
 
 > **Demo only:** stores are in-memory inside the container. Restarting the container clears authorization codes and tokens. Do not use this layout for production (see [Production](#production)).
 
@@ -79,13 +79,22 @@ The Compose service publishes port `8080`, sets `-issuer http://127.0.0.1:8080`,
 | Flag | Env | Default | Purpose |
 |------|-----|---------|---------|
 | `-addr` | — | `:8080` | HTTP listen address |
-| `-issuer` | — | `http://localhost:8080` | AS/OP issuer (RFC 8414 / OIDC). Production must be `https`, no query or fragment |
-| `-clients-file` | `GO_AUTH_CLIENTS_FILE` | `configs/clients.example.json` | OAuth client registry |
-| `-keys-file` | `GO_AUTH_KEYS_FILE` | `configs/keys.example.json` | Signing keys (JWKS) |
-| `-registration-open` | `GO_AUTH_REGISTRATION_OPEN` | `true` | Allow RFC 7591 open registration (no initial access token) |
-| `-registration-initial-access-token` | `GO_AUTH_REGISTRATION_INITIAL_ACCESS_TOKEN` | empty | Bearer initial access token required when open registration is disabled |
+| `-issuers-file` | `GO_AUTH_ISSUERS_FILE` | — | Multi-issuer configuration (hosts, clients, keys per issuer). Preferred for production |
+| `-issuer` | — | `http://localhost:8080` | Single-issuer shorthand when `-issuers-file` is unset |
+| `-clients-file` | `GO_AUTH_CLIENTS_FILE` | `configs/clients.example.json` | Clients file for single-issuer shorthand |
+| `-keys-file` | `GO_AUTH_KEYS_FILE` | `configs/keys.example.json` | Keys file for single-issuer shorthand |
+| `-registration-open` | `GO_AUTH_REGISTRATION_OPEN` | `true` | Open registration for single-issuer shorthand |
+| `-registration-initial-access-token` | `GO_AUTH_REGISTRATION_INITIAL_ACCESS_TOKEN` | empty | Initial access token for single-issuer shorthand |
 
-Example:
+Example (multi-issuer):
+
+```bash
+go run ./cmd/authserver \
+  -addr :8443 \
+  -issuers-file /etc/turnstile/issuers.json
+```
+
+Example (single issuer, legacy flags):
 
 ```bash
 go run ./cmd/authserver \
@@ -95,9 +104,25 @@ go run ./cmd/authserver \
   -keys-file /etc/turnstile/keys.json
 ```
 
+### Issuers (multi-tenant)
+
+[`configs/issuers.example.json`](configs/issuers.example.json) defines one or more isolated authorization servers in a single process. Each entry includes:
+
+| Field | Description |
+|-------|-------------|
+| `issuer` | Canonical AS/OP URL (`iss`, discovery). Must be `https` in production |
+| `hosts` | Allowlist of `Host` header values that route to this issuer (include port when clients send one). Unknown hosts receive `404` |
+| `clients` | Inline OAuth client registry (same shape as `clients.example.json` entries) |
+| `keys` | Inline signing keys (same shape as `keys.example.json` entries; `private_key_file` paths resolve relative to the issuers file, or use absolute paths for mounted secrets) |
+| `registration_open` | Per-issuer RFC 7591 open registration (default `true`) |
+| `registration_initial_access_token` | Optional Bearer token for closed registration |
+| `protected_resources` | Extra RFC 9728 resource identifiers advertised on AS metadata |
+
+Each issuer has its own clients, keys, ephemeral stores, and registration policy. Requests are routed by `Host` only (no `X-Forwarded-Host` in this release).
+
 ### Clients
 
-Each entry in the `clients` array of the clients JSON file:
+Each entry in the `clients` array of an issuers file (or standalone clients JSON when using single-issuer flags):
 
 | Field | Description |
 |-------|-------------|

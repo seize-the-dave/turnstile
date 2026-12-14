@@ -147,9 +147,19 @@ WWW-Authenticate: Bearer error="insufficient_user_authentication",
 - JWS verification rejects `alg=none` unless explicitly allowed; introspection can verify JWT access tokens when `JWTAccess` is configured.
 - Prefer asymmetric JWA algorithms (RS*/ES*) for multi-party JWT validation; treat HS* as explicitly configured shared-secret only.
 
+## Multi-issuer (hostname routing)
+
+| Component | Path | Role |
+|-----------|------|------|
+| Issuers config | `internal/config/issuers.go` | `issuers.json` schema; inline `clients` and `keys` per entry; host uniqueness validation |
+| Issuer runtime | `internal/oauth2/issuer/` | `Instance` (isolated services/stores per issuer), `Registry.ByHost` |
+| HTTP routing | `internal/oauth2/transport/http` | Middleware resolves `Host` → instance; discovery, tokens, and JWKS use that issuer’s canonical URL |
+
+`GET /health` and `GET /ready` bypass issuer routing. All OAuth/OIDC endpoints require an allowlisted `Host`.
+
 ## Extension points
 
-Replace `memory` stores with persistent implementations of `oauth2.CodeStore` and `oauth2.TokenStore`. Clients load from JSON via `internal/config` (`-clients-file` / `GO_AUTH_CLIENTS_FILE`) into `memory.ClientStore`, and may also be created at runtime via RFC 7591 `POST /register` (`ClientStore.SaveClient`). Signing keys load from JSON+PEM via `-keys-file` / `GO_AUTH_KEYS_FILE` into `jwa.KeySet` for JWKS. Swap `memory.FixedAuthenticator` for a real login and consent UI; return RFC 8176 `amr` values on `AuthenticationResult` (demo default is `pwd`).
+Replace `memory` stores with persistent implementations of `oauth2.CodeStore` and `oauth2.TokenStore`. Load issuers from `-issuers-file` / `GO_AUTH_ISSUERS_FILE`, or use single-issuer shorthand via `-issuer`, `-clients-file`, and `-keys-file`. Clients may also be created at runtime via RFC 7591 `POST /register` (`ClientStore.SaveClient`). Signing keys are per-issuer inline entries (PEM or `private_key_file`) in the issuers file. Swap `memory.FixedAuthenticator` for a real login and consent UI; return RFC 8176 `amr` values on `AuthenticationResult` (demo default is `pwd`).
 
 ### Dynamic client registration (RFC 7591 / RFC 7592)
 

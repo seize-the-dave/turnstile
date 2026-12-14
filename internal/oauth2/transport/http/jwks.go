@@ -7,12 +7,17 @@ import (
 )
 
 func (s *Server) handleJWKS(w http.ResponseWriter, r *http.Request) {
-	if s.Keys == nil {
+	inst, ok := IssuerInstanceFromContext(r.Context())
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	if inst.Keys == nil {
 		w.Header().Set("Content-Type", "application/json")
 		_ = writeJSON(w, jwk.Set{Keys: []jwk.Key{}})
 		return
 	}
-	set, err := s.Keys.PublicJWKS()
+	set, err := inst.Keys.PublicJWKS()
 	if err != nil {
 		if s.Logger != nil {
 			s.Logger.ErrorContext(r.Context(), "jwks encode failed", "error", err)

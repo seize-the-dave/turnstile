@@ -10,8 +10,6 @@ import (
 	"testing"
 
 	"go-auth/internal/oauth2"
-	"go-auth/internal/oauth2/service"
-	oauthhttp "go-auth/internal/oauth2/transport/http"
 	"go-auth/internal/store/memory"
 )
 
@@ -70,40 +68,14 @@ func TestDeviceAuthorizationGrantFlow(t *testing.T) {
 
 func newDeviceTestServer(t *testing.T) *httptest.Server {
 	t.Helper()
-	clientStore := memory.NewClientStore()
-	clientStore.Register(&oauth2.Client{
-		ID:           "tv-device",
-		Type:         oauth2.ClientPublic,
-		GrantTypes:   []oauth2.GrantType{oauth2.GrantDeviceCode},
-		Scopes:       oauth2.ParseScope("openid profile"),
-		RedirectURIs: nil,
+	inst := newTestIssuerInstance(t, "http://127.0.0.1", func(clientStore *memory.ClientStore) {
+		clientStore.Register(&oauth2.Client{
+			ID:           "tv-device",
+			Type:         oauth2.ClientPublic,
+			GrantTypes:   []oauth2.GrantType{oauth2.GrantDeviceCode},
+			Scopes:       oauth2.ParseScope("openid profile"),
+			RedirectURIs: nil,
+		})
 	})
-	deviceStore := memory.NewDeviceStore()
-	codeStore := memory.NewCodeStore()
-	tokenStore := memory.NewTokenStore()
-	cfg := oauth2.DefaultConfig()
-	gen := oauth2.DefaultTokenGenerator{}
-	deviceSvc := &service.DeviceService{
-		Clients:   clientStore,
-		Devices:   deviceStore,
-		Generator: gen,
-		Auth:      memory.FixedAuthenticator{Owner: "user-1"},
-		Clock:     oauth2.RealClock{},
-		Config:    cfg,
-		Issuer:    "http://127.0.0.1",
-	}
-	tokenSvc := &service.TokenService{
-		Clients:   clientStore,
-		Codes:     codeStore,
-		Devices:   deviceStore,
-		Tokens:    tokenStore,
-		Generator: gen,
-		Clock:     oauth2.RealClock{},
-		Config:    cfg,
-	}
-	return httptest.NewServer((&oauthhttp.Server{
-		Token:  tokenSvc,
-		Device: deviceSvc,
-		Issuer: "http://127.0.0.1",
-	}).Handler())
+	return startTestServer(t, inst)
 }

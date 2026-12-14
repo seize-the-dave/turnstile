@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"go-auth/internal/jwa"
 	"go-auth/internal/oauth2"
+	"go-auth/internal/oauth2/issuer"
 	"go-auth/internal/oauth2/service"
 	"go-auth/internal/telemetry"
 
@@ -22,25 +22,9 @@ const maxBodyBytes = 1 << 20
 
 // Server wires OAuth HTTP handlers.
 type Server struct {
-	Authorize    *service.AuthorizeService
-	Token        *service.TokenService
-	Device       *service.DeviceService
-	CIBA         *service.CIBAService
-	PAR          *service.PARService
-	Registration *service.RegistrationService
-	// Keys holds AS signing keys for JWKS publication (RFC 7517). Optional.
-	Keys *jwa.KeySet
-	// Issuer is the canonical authorization server URL (RFC 8414). When empty, derived per request.
-	Issuer string
-	// ProtectedResources are RFC 9728 resource identifiers advertised on AS metadata (§4).
-	ProtectedResources []string
-	// ProtectedResourceMetadata documents served at /.well-known/oauth-protected-resource (RFC 9728).
-	// Matching uses each document's resource identifier against the request URL.
-	ProtectedResourceMetadata []oauth2.ProtectedResourceMetadata
-	// DPoPReplay tracks DPoP proof jti values (RFC 9449). Optional; when nil, replay checks are skipped.
-	DPoPReplay oauth2.DPoPReplayStore
-	Logger     *slog.Logger
-	Inst       *telemetry.Instrumentation
+	Registry *issuer.Registry
+	Logger   *slog.Logger
+	Inst     *telemetry.Instrumentation
 	Middleware []func(http.Handler) http.Handler
 }
 
@@ -49,35 +33,46 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", handleHealth)
 	mux.HandleFunc("GET /ready", handleReady)
-	mux.Handle("GET /authorize", s.wrap(s.handleAuthorize))
-	mux.Handle("POST /authorize", s.wrap(s.handleAuthorize))
-	mux.Handle("POST /token", s.wrap(s.handleToken))
-	mux.Handle("POST /revoke", s.wrap(s.handleRevoke))
-	mux.Handle("POST /introspect", s.wrap(s.handleIntrospect))
-	mux.Handle("GET /.well-known/oauth-authorization-server", s.wrap(s.handleAuthorizationServerMetadata))
-	mux.Handle("GET /.well-known/jwks.json", s.wrap(s.handleJWKS))
-	mux.Handle("GET /.well-known/oauth-protected-resource", s.wrap(s.handleProtectedResourceMetadata))
-	mux.Handle("GET /.well-known/oauth-protected-resource/{path...}", s.wrap(s.handleProtectedResourceMetadata))
-	mux.Handle("POST /device_authorization", s.wrap(s.handleDeviceAuthorization))
-	mux.Handle("GET /device", s.wrap(s.handleDeviceVerification))
-	mux.Handle("POST /device", s.wrap(s.handleDeviceVerification))
-	mux.Handle("POST /bc_authorize", s.wrap(s.handleBackchannelAuthentication))
-	mux.Handle("GET /ciba", s.wrap(s.handleCIBAVerification))
-	mux.Handle("POST /ciba", s.wrap(s.handleCIBAVerification))
-	mux.Handle("POST /par", s.wrap(s.handlePAR))
-	mux.Handle("POST /register", s.wrap(s.handleRegister))
-	mux.Handle("GET /register/{client_id}", s.wrap(s.handleRegisterClient))
-	mux.Handle("PUT /register/{client_id}", s.wrap(s.handleRegisterClient))
-	mux.Handle("DELETE /register/{client_id}", s.wrap(s.handleRegisterClient))
-	mux.Handle("GET /userinfo", s.wrap(s.handleUserInfo))
-	mux.Handle("POST /userinfo", s.wrap(s.handleUserInfo))
-	mux.Handle("GET /.well-known/openid-configuration", s.wrap(s.handleOpenIDConfiguration))
+	mux.Handle("GET /authorize", s.wrap(s.withIssuer(s.handleAuthorize)))
+	mux.Handle("POST /authorize", s.wrap(s.withIssuer(s.handleAuthorize)))
+	mux.Handle("POST /token", s.wrap(s.withIssuer(s.handleToken)))
+	mux.Handle("POST /revoke", s.wrap(s.withIssuer(s.handleRevoke)))
+	mux.Handle("POST /introspect", s.wrap(s.withIssuer(s.handleIntrospect)))
+	mux.Handle("GET /.well-known/oauth-authorization-server", s.wrap(s.withIssuer(s.handleAuthorizationServerMetadata)))
+	mux.Handle("GET /.well-known/jwks.json", s.wrap(s.withIssuer(s.handleJWKS)))
+	mux.Handle("GET /.well-known/oauth-protected-resource", s.wrap(s.withIssuer(s.handleProtectedResourceMetadata)))
+	mux.Handle("GET /.well-known/oauth-protected-resource/{path...}", s.wrap(s.withIssuer(s.handleProtectedResourceMetadata)))
+	mux.Handle("POST /device_authorization", s.wrap(s.withIssuer(s.handleDeviceAuthorization)))
+	mux.Handle("GET /device", s.wrap(s.withIssuer(s.handleDeviceVerification)))
+	mux.Handle("POST /device", s.wrap(s.withIssuer(s.handleDeviceVerification)))
+	mux.Handle("POST /bc_authorize", s.wrap(s.withIssuer(s.handleBackchannelAuthentication)))
+	mux.Handle("GET /ciba", s.wrap(s.withIssuer(s.handleCIBAVerification)))
+	mux.Handle("POST /ciba", s.wrap(s.withIssuer(s.handleCIBAVerification)))
+	mux.Handle("POST /par", s.wrap(s.withIssuer(s.handlePAR)))
+	mux.Handle("POST /register", s.wrap(s.withIssuer(s.handleRegister)))
+	mux.Handle("GET /register/{client_id}", s.wrap(s.withIssuer(s.handleRegisterClient)))
+	mux.Handle("PUT /register/{client_id}", s.wrap(s.withIssuer(s.handleRegisterClient)))
+	mux.Handle("DELETE /register/{client_id}", s.wrap(s.withIssuer(s.handleRegisterClient)))
+	mux.Handle("GET /userinfo", s.wrap(s.withIssuer(s.handleUserInfo)))
+	mux.Handle("POST /userinfo", s.wrap(s.withIssuer(s.handleUserInfo)))
+	mux.Handle("GET /.well-known/openid-configuration", s.wrap(s.withIssuer(s.handleOpenIDConfiguration)))
 
 	h := http.Handler(mux)
 	for i := len(s.Middleware) - 1; i >= 0; i-- {
 		h = s.Middleware[i](h)
 	}
 	return otelhttp.NewHandler(h, "oauth2")
+}
+
+func (s *Server) withIssuer(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		inst, ok := s.Registry.ByHost(r.Host)
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		next(w, r.WithContext(WithIssuerInstance(r.Context(), inst)))
+	}
 }
 
 func (s *Server) wrap(next http.HandlerFunc) http.Handler {
@@ -139,13 +134,18 @@ func (s *Server) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		req.AuthorizationDetails = details
 	}
 
-	result, err := s.Authorize.Authorize(r.Context(), req)
+	inst, ok := IssuerInstanceFromContext(r.Context())
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	result, err := inst.Authorize.Authorize(r.Context(), req)
 	if err != nil {
 		s.writeAuthorizeError(w, r, &req, oauth2.AsOAuthError(err))
 		return
 	}
 
-	redirect, err := buildAuthorizeRedirect(req.RedirectURI, result.Code, result.State, "", "", s.issuerFromRequest(r))
+	redirect, err := buildAuthorizeRedirect(req.RedirectURI, result.Code, result.State, "", "", inst.Issuer)
 	if err != nil {
 		http.Error(w, "server error", http.StatusInternalServerError)
 		return
@@ -195,11 +195,16 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 		}
 		req.AuthorizationDetails = details
 	}
+	inst, ok := IssuerInstanceFromContext(r.Context())
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
 	if proofHdr := r.Header.Get(oauth2.HeaderDPoP); proofHdr != "" {
 		proof, errProof := oauth2.ValidateDPoPProof(proofHdr, oauth2.DPoPValidateOptions{
 			Method:      r.Method,
-			HTU:         tokenEndpointHTU(s.issuerFromRequest(r)),
-			ReplayStore: s.DPoPReplay,
+			HTU:         tokenEndpointHTU(inst.Issuer),
+			ReplayStore: inst.DPoPReplay,
 		})
 		if errProof != nil {
 			writeTokenError(w, errProof, false)
@@ -211,7 +216,7 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 		req.ClientCertificate = r.TLS.PeerCertificates[0]
 	}
 
-	resp, err := s.Token.Token(r.Context(), req, basicID, basicSecret)
+	resp, err := inst.Token.Token(r.Context(), req, basicID, basicSecret)
 	if err != nil {
 		invalidClient := oauth2.AsOAuthError(err).Code == oauth2.ErrInvalidClient
 		writeTokenError(w, err, invalidClient)
@@ -242,7 +247,12 @@ func (s *Server) handleRevoke(w http.ResponseWriter, r *http.Request) {
 		ClientID:      params.Get("client_id"),
 		ClientSecret:  params.Get("client_secret"),
 	}
-	if err := s.Token.Revoke(r.Context(), req, basicID, basicSecret); err != nil {
+	inst, ok := IssuerInstanceFromContext(r.Context())
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	if err := inst.Token.Revoke(r.Context(), req, basicID, basicSecret); err != nil {
 		invalidClient := oauth2.AsOAuthError(err).Code == oauth2.ErrInvalidClient
 		writeTokenError(w, err, invalidClient)
 		return
@@ -268,7 +278,12 @@ func (s *Server) handleIntrospect(w http.ResponseWriter, r *http.Request) {
 		ClientID:      params.Get("client_id"),
 		ClientSecret:  params.Get("client_secret"),
 	}
-	result, err := s.Token.Introspect(r.Context(), req, basicID, basicSecret)
+	inst, ok := IssuerInstanceFromContext(r.Context())
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	result, err := inst.Token.Introspect(r.Context(), req, basicID, basicSecret)
 	if err != nil {
 		invalidClient := oauth2.AsOAuthError(err).Code == oauth2.ErrInvalidClient
 		writeTokenError(w, err, invalidClient)
@@ -283,10 +298,10 @@ func (s *Server) handleIntrospect(w http.ResponseWriter, r *http.Request) {
 			clientID = req.ClientID
 		}
 		compact, errSign := oauth2.SignTokenIntrospectionJWT(
-			s.Keys,
-			s.issuerFromRequest(r),
+			inst.Keys,
+			inst.Issuer,
 			clientID,
-			s.Token.Clock.Now(),
+			inst.Token.Clock.Now(),
 			result,
 		)
 		if errSign != nil {
@@ -330,8 +345,13 @@ func (s *Server) writeAuthorizeError(w http.ResponseWriter, r *http.Request, req
 		state = req.State
 		redirectURI = req.RedirectURI
 	}
-	if req != nil && authorizeMayRedirect(r.Context(), s.Authorize.Clients, req, oe) {
-		loc, errBuild := buildAuthorizeRedirect(redirectURI, "", state, string(oe.Code), oe.Description, s.issuerFromRequest(r))
+	inst, _ := IssuerInstanceFromContext(r.Context())
+	issuerURL := ""
+	if inst != nil {
+		issuerURL = inst.Issuer
+	}
+	if req != nil && inst != nil && authorizeMayRedirect(r.Context(), inst.Authorize.Clients, req, oe) {
+		loc, errBuild := buildAuthorizeRedirect(redirectURI, "", state, string(oe.Code), oe.Description, issuerURL)
 		if errBuild == nil {
 			http.Redirect(w, r, loc, http.StatusFound)
 			return

@@ -5,7 +5,7 @@ import (
 	"context"
 	"flag"
 	"log/slog"
-	"net/http"
+	nethttp "net/http"
 	"os"
 	"os/signal"
 	"strconv"
@@ -14,11 +14,8 @@ import (
 	"time"
 
 	"go-auth/internal/config"
-	"go-auth/internal/jwt"
-	"go-auth/internal/oauth2"
-	"go-auth/internal/oauth2/service"
+	issuerpkg "go-auth/internal/oauth2/issuer"
 	oauthhttp "go-auth/internal/oauth2/transport/http"
-	"go-auth/internal/store/memory"
 	"go-auth/internal/telemetry"
 )
 
@@ -29,9 +26,10 @@ const (
 
 func main() {
 	addr := flag.String("addr", ":8080", "HTTP listen address")
-	issuer := flag.String("issuer", "http://localhost:8080", "authorization server issuer URL (RFC 8414)")
-	clientsFile := flag.String("clients-file", envOr(defaultClientsFile, "GO_AUTH_CLIENTS_FILE"), "path to JSON OAuth clients config")
-	keysFile := flag.String("keys-file", envOr(defaultKeysFile, "GO_AUTH_KEYS_FILE"), "path to JSON signing keys config (JWKS)")
+	issuersFile := flag.String("issuers-file", envOr("", "GO_AUTH_ISSUERS_FILE"), "path to JSON multi-issuer config")
+	issuerFlag := flag.String("issuer", "http://localhost:8080", "authorization server issuer URL (single-issuer shorthand)")
+	clientsFile := flag.String("clients-file", envOr(defaultClientsFile, "GO_AUTH_CLIENTS_FILE"), "clients file when -issuers-file is unset")
+	keysFile := flag.String("keys-file", envOr(defaultKeysFile, "GO_AUTH_KEYS_FILE"), "keys file when -issuers-file is unset")
 	registrationOpen := flag.Bool("registration-open", envOrBool(true, "GO_AUTH_REGISTRATION_OPEN"), "allow RFC 7591 open registration without an initial access token")
 	registrationIAT := flag.String("registration-initial-access-token", envOr("", "GO_AUTH_REGISTRATION_INITIAL_ACCESS_TOKEN"), "optional initial access token for POST /register (hashed in memory)")
 	flag.Parse()
@@ -51,153 +49,38 @@ func main() {
 	logger := slog.New(telemetry.TraceHandler(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo})))
 	slog.SetDefault(logger)
 
-	clientStore, err := config.LoadClientStore(*clientsFile)
-	if err != nil {
-		logger.Error("load clients", "file", *clientsFile, "error", err)
-		os.Exit(1)
-	}
-	logger.Info("loaded oauth clients", "file", *clientsFile)
-
-	keySet, err := config.LoadKeySet(*keysFile)
-	if err != nil {
-		logger.Error("load keys", "file", *keysFile, "error", err)
-		os.Exit(1)
-	}
-	logger.Info("loaded signing keys", "file", *keysFile)
-
-	codeStore := memory.NewCodeStore()
-	deviceStore := memory.NewDeviceStore()
-	cibaStore := memory.NewCIBAStore()
-	tokenStore := memory.NewTokenStore()
-	parStore := memory.NewPARStore()
-
-	cfg := oauth2.DefaultConfig()
-	gen := oauth2.DefaultTokenGenerator{}
-	clock := oauth2.RealClock{}
-
-	authorizeSvc := &service.AuthorizeService{
-		Clients:    clientStore,
-		Codes:      codeStore,
-		PAR:        parStore,
-		Tokens:     gen,
-		Auth:       memory.FixedAuthenticator{Owner: "demo-user"},
-		Clock:      clock,
-		Config:     cfg,
-		Instrument: inst,
-		Issuer:     *issuer,
-	}
-	parSvc := &service.PARService{
-		Clients:    clientStore,
-		PAR:        parStore,
-		Clock:      clock,
-		Config:     cfg,
-		Instrument: inst,
-		Issuer:     *issuer,
-	}
-	dpopReplay := oauth2.NewMemoryDPoPReplayStore()
-	assertions := oauth2.NewDefaultAssertionRegistry(clientStore, nil)
-	tokenSvc := &service.TokenService{
-		Clients:    clientStore,
-		Codes:      codeStore,
-		Devices:    deviceStore,
-		CIBA:       cibaStore,
-		Tokens:     tokenStore,
-		Generator:  gen,
-		Clock:      clock,
-		Config:     cfg,
-		Instrument: inst,
-		Issuer:     *issuer,
-		AccessJWT:  oauth2.KeySetAccessTokenSigner{Keys: keySet},
-		JWTAccess: &oauth2.KeySetJWTVerifier{
-			Keys: keySet,
-			Validate: jwt.ValidateOptions{
-				ExpectedIssuer:    *issuer,
-				RequireExpiration: true,
-				RejectUnsecured:   true,
-			},
-		},
-		Assertions: assertions,
-		IDTokens:   oauth2.KeySetIDTokenSigner{Keys: keySet},
-	}
-	deviceSvc := &service.DeviceService{
-		Clients:    clientStore,
-		Devices:    deviceStore,
-		Generator:  gen,
-		Auth:       memory.FixedAuthenticator{Owner: "demo-user"},
-		Clock:      clock,
-		Config:     cfg,
-		Issuer:     *issuer,
-		Instrument: inst,
-	}
-	cibaSvc := &service.CIBAService{
-		Clients:    clientStore,
-		CIBA:       cibaStore,
-		Generator:  gen,
-		Auth:       memory.FixedAuthenticator{Owner: "demo-user"},
-		Assertions: assertions,
-		Clock:      clock,
-		Config:     cfg,
-		Issuer:     *issuer,
-		Instrument: inst,
-	}
-	regPolicy := oauth2.RegistrationPolicy{RequireInitialAccessToken: !*registrationOpen}
-	if tok := strings.TrimSpace(*registrationIAT); tok != "" {
-		regPolicy.InitialAccessTokenHashes = [][]byte{oauth2.HashToken(tok)}
-		if !*registrationOpen {
-			regPolicy.RequireInitialAccessToken = true
+	var loaded []config.LoadedIssuer
+	if strings.TrimSpace(*issuersFile) != "" {
+		loaded, err = config.LoadIssuers(*issuersFile)
+		if err != nil {
+			logger.Error("load issuers", "file", *issuersFile, "error", err)
+			os.Exit(1)
 		}
-	}
-	if regPolicy.RequireInitialAccessToken && len(regPolicy.InitialAccessTokenHashes) == 0 {
-		logger.Error("registration requires an initial access token; set -registration-initial-access-token or -registration-open=true")
-		os.Exit(1)
-	}
-	registrationSvc := &service.RegistrationService{
-		Clients:    clientStore,
-		Tokens:     tokenStore,
-		Clock:      clock,
-		Issuer:     *issuer,
-		Policy:     regPolicy,
-		Instrument: inst,
+		logger.Info("loaded issuer configuration", "file", *issuersFile, "count", len(loaded))
+	} else {
+		legacy, lerr := config.LegacySingleIssuer(*issuerFlag, *clientsFile, *keysFile, *registrationOpen, *registrationIAT)
+		if lerr != nil {
+			logger.Error("load legacy issuer configuration", "error", lerr)
+			os.Exit(1)
+		}
+		loaded = []config.LoadedIssuer{legacy}
+		logger.Info("loaded legacy single-issuer configuration", "issuer", legacy.Issuer)
 	}
 
-	normalizedIssuer, err := oauth2.NormalizeIssuer(*issuer)
+	registry, err := issuerpkg.LoadRegistry(loaded, inst)
 	if err != nil {
-		logger.Error("issuer", "error", err)
-		os.Exit(1)
-	}
-	demoResource, err := oauth2.BuildProtectedResourceMetadata(oauth2.ProtectedResourceMetadataOptions{
-		Resource:             normalizedIssuer,
-		AuthorizationServers: []string{normalizedIssuer},
-		ScopesSupported:      []string{oauth2.ScopeOpenID, "profile", "email"},
-		ResourceName:         "Turnstile demo API",
-		WithDefaults:         true,
-	})
-	if err != nil {
-		logger.Error("protected resource metadata", "error", err)
+		logger.Error("build issuer registry", "error", err)
 		os.Exit(1)
 	}
 
 	srv := &oauthhttp.Server{
-		Authorize:    authorizeSvc,
-		Token:        tokenSvc,
-		Device:       deviceSvc,
-		CIBA:         cibaSvc,
-		PAR:          parSvc,
-		Registration: registrationSvc,
-		Keys:         keySet,
-		Issuer:       *issuer,
-		ProtectedResources: []string{
-			normalizedIssuer,
-			"https://api.example.com",
-		},
-		ProtectedResourceMetadata: []oauth2.ProtectedResourceMetadata{demoResource},
-		DPoPReplay:                dpopReplay,
-		Logger:                    logger,
-		Inst:                      inst,
+		Registry: registry,
+		Logger:   logger,
+		Inst:     inst,
 	}
 
 	oauthhttp.LogHTTPSWarning(ctx, logger, false)
-	httpServer := &http.Server{
+	httpServer := &nethttp.Server{
 		Addr:              *addr,
 		Handler:           srv.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
@@ -207,7 +90,7 @@ func main() {
 
 	go func() {
 		logger.Info("authorization server listening", "addr", *addr)
-		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		if err := httpServer.ListenAndServe(); err != nil && err != nethttp.ErrServerClosed {
 			logger.Error("server failed", "error", err)
 			os.Exit(1)
 		}

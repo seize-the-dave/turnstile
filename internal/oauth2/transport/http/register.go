@@ -11,7 +11,12 @@ import (
 )
 
 func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
-	if s.Registration == nil {
+	inst, ok := IssuerInstanceFromContext(r.Context())
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	if inst.Registration == nil {
 		writeTokenError(w, oauth2.NewError(oauth2.ErrServerError, "registration endpoint unavailable"), false)
 		return
 	}
@@ -28,7 +33,7 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	resp, err := s.Registration.Register(r.Context(), req, bearerAccessToken(r.Header.Get("Authorization")))
+	resp, err := inst.Registration.Register(r.Context(), req, bearerAccessToken(r.Header.Get("Authorization")))
 	if err != nil {
 		writeRegistrationError(w, err)
 		return
@@ -42,7 +47,12 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleRegisterClient(w http.ResponseWriter, r *http.Request) {
-	if s.Registration == nil {
+	inst, ok := IssuerInstanceFromContext(r.Context())
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	if inst.Registration == nil {
 		writeTokenError(w, oauth2.NewError(oauth2.ErrServerError, "registration endpoint unavailable"), false)
 		return
 	}
@@ -55,7 +65,7 @@ func (s *Server) handleRegisterClient(w http.ResponseWriter, r *http.Request) {
 
 	switch r.Method {
 	case http.MethodGet:
-		resp, errRead := s.Registration.Read(r.Context(), clientID, bearer)
+		resp, errRead := inst.Registration.Read(r.Context(), clientID, bearer)
 		if errRead != nil {
 			writeRegistrationError(w, errRead)
 			return
@@ -73,14 +83,14 @@ func (s *Server) handleRegisterClient(w http.ResponseWriter, r *http.Request) {
 			writeTokenError(w, oauth2.NewError(oauth2.ErrInvalidClientMetadata, "invalid JSON client metadata"), false)
 			return
 		}
-		resp, errUpdate := s.Registration.Update(r.Context(), clientID, req, bearer)
+		resp, errUpdate := inst.Registration.Update(r.Context(), clientID, req, bearer)
 		if errUpdate != nil {
 			writeRegistrationError(w, errUpdate)
 			return
 		}
 		writeRegistrationJSON(w, http.StatusOK, resp)
 	case http.MethodDelete:
-		if errDel := s.Registration.Delete(r.Context(), clientID, bearer); errDel != nil {
+		if errDel := inst.Registration.Delete(r.Context(), clientID, bearer); errDel != nil {
 			writeRegistrationError(w, errDel)
 			return
 		}

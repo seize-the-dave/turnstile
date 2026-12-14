@@ -3,37 +3,17 @@ package http_test
 import (
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 
 	"go-auth/internal/oauth2"
-	"go-auth/internal/oauth2/service"
-	oauthhttp "go-auth/internal/oauth2/transport/http"
+	"go-auth/internal/oauth2/issuer"
 	"go-auth/internal/store/memory"
 )
 
 func TestWellKnownOAuthAuthorizationServer(t *testing.T) {
 	t.Parallel()
-	httpSrv := &oauthhttp.Server{
-		Issuer: "https://as.example.com",
-		Authorize: &service.AuthorizeService{
-			Clients: memory.NewClientStore(),
-			Codes:   memory.NewCodeStore(),
-			Tokens:  oauth2.DefaultTokenGenerator{},
-			Auth:    memory.FixedAuthenticator{},
-			Clock:   oauth2.RealClock{},
-			Config:  oauth2.DefaultConfig(),
-		},
-		Token: &service.TokenService{
-			Clients:   memory.NewClientStore(),
-			Codes:     memory.NewCodeStore(),
-			Tokens:    memory.NewTokenStore(),
-			Generator: oauth2.DefaultTokenGenerator{},
-			Clock:     oauth2.RealClock{},
-			Config:    oauth2.DefaultConfig(),
-		},
-	}
-	srv := httptest.NewServer(httpSrv.Handler())
+	inst := newTestIssuerInstance(t, "https://as.example.com", nil)
+	srv := startTestServer(t, inst)
 	defer srv.Close()
 
 	resp, err := http.Get(srv.URL + "/.well-known/oauth-authorization-server")
@@ -74,52 +54,41 @@ func TestWellKnownOAuthAuthorizationServer(t *testing.T) {
 func TestWellKnownOAuthProtectedResource(t *testing.T) {
 	t.Parallel()
 	resourceMeta, err := oauth2.BuildProtectedResourceMetadata(oauth2.ProtectedResourceMetadataOptions{
-		Resource:             "https://as.example.com",
-		AuthorizationServers: []string{"https://as.example.com"},
-		ScopesSupported:      []string{"profile"},
+		Resource:               "https://as.example.com",
+		AuthorizationServers:   []string{"https://as.example.com"},
+		ScopesSupported:        []string{"profile"},
 		BearerMethodsSupported: []string{"header"},
-		ResourceName:         "Demo RS",
+		ResourceName:           "Demo RS",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	pathMeta, err := oauth2.BuildProtectedResourceMetadata(oauth2.ProtectedResourceMetadataOptions{
-		Resource:             "https://as.example.com/api",
-		AuthorizationServers: []string{"https://as.example.com"},
-		ScopesSupported:      []string{"api.read"},
+		Resource:               "https://as.example.com/api",
+		AuthorizationServers:   []string{"https://as.example.com"},
+		ScopesSupported:        []string{"api.read"},
 		BearerMethodsSupported: []string{"header"},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	httpSrv := &oauthhttp.Server{
-		Issuer: "https://as.example.com",
+	inst, err := issuer.NewInstance(issuer.BuildOptions{
+		Issuer:      "https://as.example.com",
+		ClientStore: memory.NewClientStore(),
+		Keys:        testRSAKeySet(t),
+		Config:      oauth2.DefaultConfig(),
 		ProtectedResources: []string{
 			"https://as.example.com",
 			"https://api.example.com",
 		},
 		ProtectedResourceMetadata: []oauth2.ProtectedResourceMetadata{resourceMeta, pathMeta},
-		Authorize: &service.AuthorizeService{
-			Clients: memory.NewClientStore(),
-			Codes:   memory.NewCodeStore(),
-			Tokens:  oauth2.DefaultTokenGenerator{},
-			Auth:    memory.FixedAuthenticator{},
-			Clock:   oauth2.RealClock{},
-			Config:  oauth2.DefaultConfig(),
-		},
-		Token: &service.TokenService{
-			Clients:   memory.NewClientStore(),
-			Codes:     memory.NewCodeStore(),
-			Tokens:    memory.NewTokenStore(),
-			Generator: oauth2.DefaultTokenGenerator{},
-			Clock:     oauth2.RealClock{},
-			Config:    oauth2.DefaultConfig(),
-		},
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
-	srv := httptest.NewServer(httpSrv.Handler())
+	srv := startTestServer(t, inst, "as.example.com")
 	defer srv.Close()
 
-	// Host + X-Forwarded-Proto reconstruct the configured https resource identifier.
 	req, err := http.NewRequest(http.MethodGet, srv.URL+"/.well-known/oauth-protected-resource", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -184,26 +153,8 @@ func TestWellKnownOAuthProtectedResource(t *testing.T) {
 
 func TestWellKnownOpenIDConfiguration(t *testing.T) {
 	t.Parallel()
-	httpSrv := &oauthhttp.Server{
-		Issuer: "https://op.example.com/",
-		Authorize: &service.AuthorizeService{
-			Clients: memory.NewClientStore(),
-			Codes:   memory.NewCodeStore(),
-			Tokens:  oauth2.DefaultTokenGenerator{},
-			Auth:    memory.FixedAuthenticator{},
-			Clock:   oauth2.RealClock{},
-			Config:  oauth2.DefaultConfig(),
-		},
-		Token: &service.TokenService{
-			Clients:   memory.NewClientStore(),
-			Codes:     memory.NewCodeStore(),
-			Tokens:    memory.NewTokenStore(),
-			Generator: oauth2.DefaultTokenGenerator{},
-			Clock:     oauth2.RealClock{},
-			Config:    oauth2.DefaultConfig(),
-		},
-	}
-	srv := httptest.NewServer(httpSrv.Handler())
+	inst := newTestIssuerInstance(t, "https://op.example.com", nil)
+	srv := startTestServer(t, inst)
 	defer srv.Close()
 
 	resp, err := http.Get(srv.URL + "/.well-known/openid-configuration")
@@ -254,5 +205,26 @@ func TestWellKnownOpenIDConfiguration(t *testing.T) {
 	}
 	if doc["request_parameter_supported"] != true || doc["request_uri_parameter_supported"] != true {
 		t.Fatalf("request flags %v %v", doc["request_parameter_supported"], doc["request_uri_parameter_supported"])
+	}
+}
+
+func TestUnknownHostReturnsNotFound(t *testing.T) {
+	t.Parallel()
+	inst := newTestIssuerInstance(t, "https://as.example.com", nil)
+	srv := startTestServer(t, inst)
+	defer srv.Close()
+
+	req, err := http.NewRequest(http.MethodGet, srv.URL+"/.well-known/oauth-authorization-server", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Host = "unknown.example.com"
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("status %d", resp.StatusCode)
 	}
 }

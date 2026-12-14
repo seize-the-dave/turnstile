@@ -1,8 +1,6 @@
 package http_test
 
 import (
-	"crypto/rand"
-	"crypto/rsa"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -10,10 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"go-auth/internal/jwa"
 	"go-auth/internal/oauth2"
-	"go-auth/internal/oauth2/service"
-	oauthhttp "go-auth/internal/oauth2/transport/http"
 	"go-auth/internal/store/memory"
 )
 
@@ -134,50 +129,16 @@ func TestPublicClientRequiresPKCEOnAuthorize(t *testing.T) {
 
 func newPublicClientServer(t *testing.T) *httptest.Server {
 	t.Helper()
-	return httptest.NewServer(newPublicHandler(t))
-}
-
-func newPublicHandler(t *testing.T) http.Handler {
-	t.Helper()
-	clientStore := memory.NewClientStore()
-	codeStore := memory.NewCodeStore()
-	tokenStore := memory.NewTokenStore()
-	clientStore.Register(&oauth2.Client{
-		ID:           "public-client",
-		Type:         oauth2.ClientPublic,
-		RedirectURIs: []string{"https://client.example/cb"},
-		GrantTypes:   []oauth2.GrantType{oauth2.GrantAuthorizationCode, oauth2.GrantRefreshToken},
-		Scopes:       oauth2.ParseScope("openid"),
+	inst := newTestIssuerInstance(t, "https://as.example.com", func(clientStore *memory.ClientStore) {
+		clientStore.Register(&oauth2.Client{
+			ID:           "public-client",
+			Type:         oauth2.ClientPublic,
+			RedirectURIs: []string{"https://client.example/cb"},
+			GrantTypes:   []oauth2.GrantType{oauth2.GrantAuthorizationCode, oauth2.GrantRefreshToken},
+			Scopes:       oauth2.ParseScope("openid"),
+		})
 	})
-	cfg := oauth2.DefaultConfig()
-	gen := oauth2.DefaultTokenGenerator{}
-	authorizeSvc := &service.AuthorizeService{
-		Clients: clientStore,
-		Codes:   codeStore,
-		Tokens:  gen,
-		Auth:    memory.FixedAuthenticator{Owner: "user-1"},
-		Clock:   oauth2.RealClock{},
-		Config:  cfg,
-	}
-	priv, err := rsa.GenerateKey(rand.Reader, 2048)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ks := jwa.NewKeySet()
-	if err := ks.Add(jwa.Key{ID: "pkce-sig", Algorithm: "RS256", Private: priv}); err != nil {
-		t.Fatal(err)
-	}
-	tokenSvc := &service.TokenService{
-		Clients:   clientStore,
-		Codes:     codeStore,
-		Tokens:    tokenStore,
-		Generator: gen,
-		Clock:     oauth2.RealClock{},
-		Config:    cfg,
-		Issuer:    "https://as.example.com",
-		IDTokens:  oauth2.KeySetIDTokenSigner{Keys: ks},
-	}
-	return (&oauthhttp.Server{Authorize: authorizeSvc, Token: tokenSvc, Issuer: "https://as.example.com", Keys: ks}).Handler()
+	return startTestServer(t, inst)
 }
 
 func mustCodeFromLocation(t *testing.T, loc string) string {

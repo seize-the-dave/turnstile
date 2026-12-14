@@ -5,22 +5,8 @@ import (
 	"strings"
 
 	"go-auth/internal/oauth2"
+	"go-auth/internal/oauth2/issuer"
 )
-
-// issuerFromRequest returns configured issuer or derives it from the HTTP request.
-func (s *Server) issuerFromRequest(r *http.Request) string {
-	if s.Issuer != "" {
-		if normalized, err := oauth2.NormalizeIssuer(s.Issuer); err == nil {
-			return normalized
-		}
-		return strings.TrimRight(s.Issuer, "/")
-	}
-	scheme := "http"
-	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
-		scheme = "https"
-	}
-	return scheme + "://" + r.Host
-}
 
 func writeDiscoveryJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
@@ -31,19 +17,24 @@ func writeDiscoveryJSON(w http.ResponseWriter, v any) {
 }
 
 func (s *Server) handleAuthorizationServerMetadata(w http.ResponseWriter, r *http.Request) {
-	meta := oauth2.BuildAuthorizationServerMetadata(s.issuerFromRequest(r))
-	if s.Keys != nil {
-		if algs := s.Keys.Algorithms(); len(algs) > 0 {
+	inst, ok := IssuerInstanceFromContext(r.Context())
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	meta := oauth2.BuildAuthorizationServerMetadata(inst.Issuer)
+	if inst.Keys != nil {
+		if algs := inst.Keys.Algorithms(); len(algs) > 0 {
 			meta.IntrospectionSigningAlgValuesSupported = algs
 		}
 	}
-	if resources := s.protectedResourceIDs(); len(resources) > 0 {
+	if resources := protectedResourceIDs(inst); len(resources) > 0 {
 		meta.ProtectedResources = resources
 	}
 	writeDiscoveryJSON(w, meta)
 }
 
-func (s *Server) protectedResourceIDs() []string {
+func protectedResourceIDs(inst *issuer.Instance) []string {
 	seen := make(map[string]struct{})
 	var out []string
 	add := func(raw string) {
@@ -57,10 +48,10 @@ func (s *Server) protectedResourceIDs() []string {
 		seen[id] = struct{}{}
 		out = append(out, id)
 	}
-	for _, id := range s.ProtectedResources {
+	for _, id := range inst.ProtectedResources {
 		add(id)
 	}
-	for _, doc := range s.ProtectedResourceMetadata {
+	for _, doc := range inst.ProtectedResourceMetadata {
 		add(doc.Resource)
 	}
 	return out
@@ -77,7 +68,12 @@ func (s *Server) handleProtectedResourceMetadata(w http.ResponseWriter, r *http.
 		http.NotFound(w, r)
 		return
 	}
-	for _, doc := range s.ProtectedResourceMetadata {
+	inst, ok := IssuerInstanceFromContext(r.Context())
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	for _, doc := range inst.ProtectedResourceMetadata {
 		if err := oauth2.ValidateProtectedResourceMetadata(doc, expected); err == nil {
 			writeDiscoveryJSON(w, doc)
 			return
@@ -87,10 +83,15 @@ func (s *Server) handleProtectedResourceMetadata(w http.ResponseWriter, r *http.
 }
 
 func (s *Server) handleOpenIDConfiguration(w http.ResponseWriter, r *http.Request) {
-	var algs []string
-	if s.Keys != nil {
-		algs = s.Keys.Algorithms()
+	inst, ok := IssuerInstanceFromContext(r.Context())
+	if !ok {
+		http.NotFound(w, r)
+		return
 	}
-	meta := oauth2.BuildOpenIDProviderMetadata(s.issuerFromRequest(r), algs)
+	var algs []string
+	if inst.Keys != nil {
+		algs = inst.Keys.Algorithms()
+	}
+	meta := oauth2.BuildOpenIDProviderMetadata(inst.Issuer, algs)
 	writeDiscoveryJSON(w, meta)
 }

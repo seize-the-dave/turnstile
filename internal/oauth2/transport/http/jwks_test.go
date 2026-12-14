@@ -3,13 +3,11 @@ package http_test
 import (
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 
 	"go-auth/internal/jwa"
 	"go-auth/internal/oauth2"
-	"go-auth/internal/oauth2/service"
-	oauthhttp "go-auth/internal/oauth2/transport/http"
+	"go-auth/internal/oauth2/issuer"
 	"go-auth/internal/store/memory"
 )
 
@@ -23,27 +21,16 @@ func TestWellKnownJWKS(t *testing.T) {
 	if err := ks.Add(jwa.Key{ID: "sig-1", Algorithm: "RS256", Private: priv}); err != nil {
 		t.Fatal(err)
 	}
-	httpSrv := &oauthhttp.Server{
-		Issuer: "https://as.example.com",
-		Keys:   ks,
-		Authorize: &service.AuthorizeService{
-			Clients: memory.NewClientStore(),
-			Codes:   memory.NewCodeStore(),
-			Tokens:  oauth2.DefaultTokenGenerator{},
-			Auth:    memory.FixedAuthenticator{},
-			Clock:   oauth2.RealClock{},
-			Config:  oauth2.DefaultConfig(),
-		},
-		Token: &service.TokenService{
-			Clients:   memory.NewClientStore(),
-			Codes:     memory.NewCodeStore(),
-			Tokens:    memory.NewTokenStore(),
-			Generator: oauth2.DefaultTokenGenerator{},
-			Clock:     oauth2.RealClock{},
-			Config:    oauth2.DefaultConfig(),
-		},
+	inst, err := issuer.NewInstance(issuer.BuildOptions{
+		Issuer:      "https://as.example.com",
+		ClientStore: memory.NewClientStore(),
+		Keys:        ks,
+		Config:      oauth2.DefaultConfig(),
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
-	srv := httptest.NewServer(httpSrv.Handler())
+	srv := startTestServer(t, inst)
 	defer srv.Close()
 
 	resp, err := http.Get(srv.URL + "/.well-known/jwks.json")

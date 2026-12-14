@@ -9,9 +9,5 @@ services:
     command:
       - -addr
       - :8080
-      - -issuer
-      - http://127.0.0.1:8080
-      - -clients-file
-      - /etc/turnstile/clients.example.json
-      - -keys-file
-      - /etc/turnstile/keys.example.json
+      - -issuers-file
+      - /etc/turnstile/issuers.example.json

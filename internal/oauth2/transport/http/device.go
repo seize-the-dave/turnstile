@@ -21,11 +21,16 @@ func (s *Server) handleDeviceAuthorization(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	basicID, basicSecret, _ := service.ParseBasicAuth(r.Header.Get("Authorization"))
-	if s.Device == nil {
+	inst, ok := IssuerInstanceFromContext(r.Context())
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	if inst.Device == nil {
 		writeTokenError(w, oauth2.NewError(oauth2.ErrServerError, "device flow not configured"), false)
 		return
 	}
-	resp, err := s.Device.RequestDeviceAuthorization(
+	resp, err := inst.Device.RequestDeviceAuthorization(
 		r.Context(),
 		params.Get("client_id"),
 		params.Get("client_secret"),
@@ -45,7 +50,12 @@ func (s *Server) handleDeviceAuthorization(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Server) handleDeviceVerification(w http.ResponseWriter, r *http.Request) {
-	if s.Device == nil {
+	inst, ok := IssuerInstanceFromContext(r.Context())
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	if inst.Device == nil {
 		http.Error(w, "device flow not configured", http.StatusNotFound)
 		return
 	}
@@ -59,7 +69,7 @@ func (s *Server) handleDeviceVerification(w http.ResponseWriter, r *http.Request
 			return
 		}
 		userCode := r.FormValue("user_code")
-		if err := s.Device.VerifyUserCode(r.Context(), userCode); err != nil {
+		if err := inst.Device.VerifyUserCode(r.Context(), userCode); err != nil {
 			oe := oauth2.AsOAuthError(err)
 			writeDeviceForm(w, userCode, oe.Description)
 			return

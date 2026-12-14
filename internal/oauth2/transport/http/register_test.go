@@ -9,26 +9,24 @@ import (
 	"testing"
 
 	"go-auth/internal/oauth2"
-	"go-auth/internal/oauth2/service"
-	oauthhttp "go-auth/internal/oauth2/transport/http"
+	"go-auth/internal/oauth2/issuer"
 	"go-auth/internal/store/memory"
 )
 
 func newRegistrationTestServer(t *testing.T, policy oauth2.RegistrationPolicy) (*httptest.Server, *memory.ClientStore) {
 	t.Helper()
 	clients := memory.NewClientStore()
-	tokens := memory.NewTokenStore()
-	httpSrv := &oauthhttp.Server{
-		Issuer: "https://as.example.com",
-		Registration: &service.RegistrationService{
-			Clients: clients,
-			Tokens:  tokens,
-			Clock:   oauth2.RealClock{},
-			Issuer:  "https://as.example.com",
-			Policy:  policy,
-		},
+	inst, err := issuer.NewInstance(issuer.BuildOptions{
+		Issuer:             "https://as.example.com",
+		ClientStore:        clients,
+		Keys:               testRSAKeySet(t),
+		Config:             oauth2.DefaultConfig(),
+		RegistrationPolicy: policy,
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
-	return httptest.NewServer(httpSrv.Handler()), clients
+	return startTestServer(t, inst), clients
 }
 
 func registerTestClient(t *testing.T, srv *httptest.Server) map[string]any {
@@ -150,15 +148,7 @@ func TestRegisterEndpointIgnoresUnknownMetadata(t *testing.T) {
 
 func TestWellKnownAdvertisesRegistrationEndpoint(t *testing.T) {
 	t.Parallel()
-	httpSrv := &oauthhttp.Server{
-		Issuer: "https://as.example.com",
-		Registration: &service.RegistrationService{
-			Clients: memory.NewClientStore(),
-			Clock:   oauth2.RealClock{},
-			Issuer:  "https://as.example.com",
-		},
-	}
-	srv := httptest.NewServer(httpSrv.Handler())
+	srv := startTestServer(t, newTestIssuerInstance(t, "https://as.example.com", nil))
 	defer srv.Close()
 
 	for _, path := range []string{

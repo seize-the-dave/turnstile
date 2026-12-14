@@ -44,24 +44,32 @@ func LoadKeySet(path string) (*jwa.KeySet, error) {
 		return nil, fmt.Errorf("keys file: at least one key is required")
 	}
 	baseDir := filepath.Dir(path)
+	return BuildKeySet(file.Keys, baseDir, "keys")
+}
+
+// BuildKeySet builds a KeySet from inline key entries. PEM file paths resolve relative to baseDir.
+func BuildKeySet(entries []KeyEntry, baseDir, label string) (*jwa.KeySet, error) {
+	if len(entries) == 0 {
+		return nil, fmt.Errorf("%s: at least one key is required", label)
+	}
 	ks := jwa.NewKeySet()
 	var activeKid string
-	seen := make(map[string]struct{}, len(file.Keys))
-	for i, entry := range file.Keys {
+	seen := make(map[string]struct{}, len(entries))
+	for i, entry := range entries {
 		key, err := entry.toKey(baseDir)
 		if err != nil {
-			return nil, fmt.Errorf("keys[%d]: %w", i, err)
+			return nil, fmt.Errorf("%s[%d]: %w", label, i, err)
 		}
 		if _, dup := seen[key.ID]; dup {
-			return nil, fmt.Errorf("keys[%d]: duplicate kid %q", i, key.ID)
+			return nil, fmt.Errorf("%s[%d]: duplicate kid %q", label, i, key.ID)
 		}
 		seen[key.ID] = struct{}{}
 		if err := ks.Add(key); err != nil {
-			return nil, fmt.Errorf("keys[%d]: %w", i, err)
+			return nil, fmt.Errorf("%s[%d]: %w", label, i, err)
 		}
 		if entry.Active {
 			if activeKid != "" {
-				return nil, fmt.Errorf("keys[%d]: multiple active keys", i)
+				return nil, fmt.Errorf("%s[%d]: multiple active keys", label, i)
 			}
 			activeKid = key.ID
 		}

@@ -8,7 +8,12 @@ import (
 )
 
 func (s *Server) handleUserInfo(w http.ResponseWriter, r *http.Request) {
-	if s.Token == nil {
+	inst, ok := IssuerInstanceFromContext(r.Context())
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	if inst.Token == nil {
 		http.Error(w, "not configured", http.StatusInternalServerError)
 		return
 	}
@@ -24,7 +29,7 @@ func (s *Server) handleUserInfo(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
-	claims, err := s.Token.UserInfo(r.Context(), tok)
+	claims, err := inst.Token.UserInfo(r.Context(), tok)
 	if err != nil {
 		oe := oauth2.AsOAuthError(err)
 		be := &bearer.Error{

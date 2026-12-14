@@ -11,7 +11,12 @@ import (
 )
 
 func (s *Server) handleBackchannelAuthentication(w http.ResponseWriter, r *http.Request) {
-	if s.CIBA == nil {
+	inst, ok := IssuerInstanceFromContext(r.Context())
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	if inst.CIBA == nil {
 		writeTokenError(w, oauth2.NewError(oauth2.ErrServerError, "CIBA not configured"), false)
 		return
 	}
@@ -51,7 +56,7 @@ func (s *Server) handleBackchannelAuthentication(w http.ResponseWriter, r *http.
 		}
 		req.RequestedExpiry = sec
 	}
-	resp, err := s.CIBA.RequestBackchannelAuth(r.Context(), req, basicID, basicSecret)
+	resp, err := inst.CIBA.RequestBackchannelAuth(r.Context(), req, basicID, basicSecret)
 	if err != nil {
 		invalidClient := oauth2.AsOAuthError(err).Code == oauth2.ErrInvalidClient
 		writeTokenError(w, err, invalidClient)
@@ -63,7 +68,12 @@ func (s *Server) handleBackchannelAuthentication(w http.ResponseWriter, r *http.
 }
 
 func (s *Server) handleCIBAVerification(w http.ResponseWriter, r *http.Request) {
-	if s.CIBA == nil {
+	inst, ok := IssuerInstanceFromContext(r.Context())
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	if inst.CIBA == nil {
 		http.Error(w, "CIBA not configured", http.StatusNotFound)
 		return
 	}
@@ -76,7 +86,7 @@ func (s *Server) handleCIBAVerification(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		authReqID := r.FormValue("auth_req_id")
-		if err := s.CIBA.VerifyAuthReq(r.Context(), authReqID); err != nil {
+		if err := inst.CIBA.VerifyAuthReq(r.Context(), authReqID); err != nil {
 			oe := oauth2.AsOAuthError(err)
 			writeCIBAForm(w, authReqID, oe.Description)
 			return

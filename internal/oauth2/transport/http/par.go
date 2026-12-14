@@ -10,7 +10,12 @@ import (
 )
 
 func (s *Server) handlePAR(w http.ResponseWriter, r *http.Request) {
-	if s.PAR == nil {
+	inst, ok := IssuerInstanceFromContext(r.Context())
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	if inst.PAR == nil {
 		writeTokenError(w, oauth2.NewError(oauth2.ErrServerError, "PAR not configured"), false)
 		return
 	}
@@ -59,7 +64,7 @@ func (s *Server) handlePAR(w http.ResponseWriter, r *http.Request) {
 	if r.TLS != nil && len(r.TLS.PeerCertificates) > 0 {
 		req.ClientCertificate = r.TLS.PeerCertificates[0]
 	}
-	resp, err := s.PAR.Push(r.Context(), req, basicID, basicSecret)
+	resp, err := inst.PAR.Push(r.Context(), req, basicID, basicSecret)
 	if err != nil {
 		invalidClient := oauth2.AsOAuthError(err).Code == oauth2.ErrInvalidClient
 		writeTokenError(w, err, invalidClient)

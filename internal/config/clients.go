@@ -57,15 +57,23 @@ func LoadClientStore(path string) (*memory.ClientStore, error) {
 	if len(file.Clients) == 0 {
 		return nil, fmt.Errorf("clients file: at least one client is required")
 	}
+	return BuildClientStore(file.Clients, "clients")
+}
+
+// BuildClientStore registers ClientEntry values into a new in-memory store.
+func BuildClientStore(entries []ClientEntry, label string) (*memory.ClientStore, error) {
+	if len(entries) == 0 {
+		return nil, fmt.Errorf("%s: at least one client is required", label)
+	}
 	store := memory.NewClientStore()
-	seen := make(map[string]struct{}, len(file.Clients))
-	for i, entry := range file.Clients {
+	seen := make(map[string]struct{}, len(entries))
+	for i, entry := range entries {
 		client, err := entry.toClient()
 		if err != nil {
-			return nil, fmt.Errorf("clients[%d]: %w", i, err)
+			return nil, fmt.Errorf("%s[%d]: %w", label, i, err)
 		}
 		if _, dup := seen[client.ID]; dup {
-			return nil, fmt.Errorf("clients[%d]: duplicate client_id %q", i, client.ID)
+			return nil, fmt.Errorf("%s[%d]: duplicate client_id %q", label, i, client.ID)
 		}
 		seen[client.ID] = struct{}{}
 		store.Register(client)

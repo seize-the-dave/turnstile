@@ -1,8 +1,6 @@
 package http_test
 
 import (
-	"crypto/rand"
-	"crypto/rsa"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -12,10 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"go-auth/internal/jwa"
 	"go-auth/internal/oauth2"
-	"go-auth/internal/oauth2/service"
-	oauthhttp "go-auth/internal/oauth2/transport/http"
+	"go-auth/internal/oauth2/issuer"
 	"go-auth/internal/store/memory"
 )
 
@@ -139,6 +135,8 @@ func TestCIBAMetadataAdvertisesBackchannelEndpoint(t *testing.T) {
 
 func newCIBATestServer(t *testing.T) *httptest.Server {
 	t.Helper()
+	cfg := oauth2.DefaultConfig()
+	cfg.CIBAPollInterval = time.Nanosecond
 	clientStore := memory.NewClientStore()
 	clientStore.Register(&oauth2.Client{
 		ID:                           "ciba-client",
@@ -148,43 +146,14 @@ func newCIBATestServer(t *testing.T) *httptest.Server {
 		Scopes:                       oauth2.ParseScope("openid profile"),
 		BackchannelTokenDeliveryMode: oauth2.CIBADeliveryPoll,
 	})
-	cibaStore := memory.NewCIBAStore()
-	codeStore := memory.NewCodeStore()
-	tokenStore := memory.NewTokenStore()
-	cfg := oauth2.DefaultConfig()
-	cfg.CIBAPollInterval = time.Nanosecond
-	gen := oauth2.DefaultTokenGenerator{}
-	priv, err := rsa.GenerateKey(rand.Reader, 2048)
+	inst, err := issuer.NewInstance(issuer.BuildOptions{
+		Issuer:      "https://as.example.com",
+		ClientStore: clientStore,
+		Keys:        testRSAKeySet(t),
+		Config:      cfg,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	ks := jwa.NewKeySet()
-	if err := ks.Add(jwa.Key{ID: "sig-1", Algorithm: "RS256", Private: priv}); err != nil {
-		t.Fatal(err)
-	}
-	cibaSvc := &service.CIBAService{
-		Clients:   clientStore,
-		CIBA:      cibaStore,
-		Generator: gen,
-		Auth:      memory.FixedAuthenticator{Owner: "user-1"},
-		Clock:     oauth2.RealClock{},
-		Config:    cfg,
-		Issuer:    "https://as.example.com",
-	}
-	tokenSvc := &service.TokenService{
-		Clients:   clientStore,
-		Codes:     codeStore,
-		CIBA:      cibaStore,
-		Tokens:    tokenStore,
-		Generator: gen,
-		Clock:     oauth2.RealClock{},
-		Config:    cfg,
-		Issuer:    "https://as.example.com",
-		IDTokens:  oauth2.KeySetIDTokenSigner{Keys: ks},
-	}
-	return httptest.NewServer((&oauthhttp.Server{
-		Token:  tokenSvc,
-		CIBA:   cibaSvc,
-		Issuer: "https://as.example.com",
-	}).Handler())
+	return startTestServer(t, inst)
 }

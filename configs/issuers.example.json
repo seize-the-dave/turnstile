@@ -1,0 +1,63 @@
+{
+  "issuers": [
+    {
+      "issuer": "http://127.0.0.1:8080",
+      "hosts": ["127.0.0.1:8080", "localhost:8080"],
+      "registration_open": true,
+      "protected_resources": ["https://api.example.com"],
+      "clients": [
+        {
+          "client_id": "demo-client",
+          "client_secret": "demo-secret",
+          "type": "confidential",
+          "redirect_uris": ["http://localhost:9000/callback"],
+          "grant_types": [
+            "authorization_code",
+            "client_credentials",
+            "refresh_token"
+          ],
+          "scopes": ["openid", "profile"],
+          "access_token_format": "jwt",
+          "access_token_audiences": ["https://api.example.com"],
+          "resources": ["https://api.example.com"]
+        },
+        {
+          "client_id": "tv-device",
+          "type": "public",
+          "redirect_uris": [],
+          "grant_types": ["urn:ietf:params:oauth:grant-type:device_code"],
+          "scopes": ["openid", "profile"]
+        },
+        {
+          "client_id": "ciba-client",
+          "client_secret": "ciba-secret",
+          "type": "confidential",
+          "redirect_uris": [],
+          "grant_types": ["urn:openid:params:grant-type:ciba"],
+          "scopes": ["openid", "profile"],
+          "backchannel_token_delivery_mode": "poll"
+        },
+        {
+          "client_id": "native-app",
+          "type": "public",
+          "application_type": "native",
+          "redirect_uris": [
+            "com.example.app:/oauth2redirect/go-auth",
+            "http://127.0.0.1/oauth2redirect/go-auth"
+          ],
+          "grant_types": ["authorization_code", "refresh_token"],
+          "scopes": ["openid", "profile"]
+        }
+      ],
+      "keys": [
+        {
+          "kid": "sig-rsa-1",
+          "alg": "RS256",
+          "use": "sig",
+          "private_key_file": "keys/rsa-sig.pem",
+          "active": true
+        }
+      ]
+    }
+  ]
+}

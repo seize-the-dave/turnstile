@@ -7,7 +7,6 @@ import (
 	"crypto/rsa"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -17,8 +16,7 @@ import (
 	"go-auth/internal/jwk"
 	"go-auth/internal/jws"
 	"go-auth/internal/oauth2"
-	"go-auth/internal/oauth2/service"
-	oauthhttp "go-auth/internal/oauth2/transport/http"
+	"go-auth/internal/oauth2/issuer"
 	"go-auth/internal/store/memory"
 )
 
@@ -43,7 +41,7 @@ func TestFAPICIBAFlow_PrivateKeyJWT_SignedRequest_DPoP(t *testing.T) {
 		t.Fatalf("dpop jwk: %v", err)
 	}
 
-	issuer := "https://as.example.com"
+	issuerURL := "https://as.example.com"
 	clientStore := memory.NewClientStore()
 	clientStore.Register(&oauth2.Client{
 		ID:                           "fapi-ciba-client",
@@ -66,11 +64,8 @@ func TestFAPICIBAFlow_PrivateKeyJWT_SignedRequest_DPoP(t *testing.T) {
 		FAPICIBA:                     true,
 	})
 
-	cibaStore := memory.NewCIBAStore()
-	tokenStore := memory.NewTokenStore()
 	cfg := oauth2.DefaultConfig()
 	cfg.CIBAPollInterval = time.Nanosecond
-	gen := oauth2.DefaultTokenGenerator{}
 
 	asPriv, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
@@ -81,36 +76,17 @@ func TestFAPICIBAFlow_PrivateKeyJWT_SignedRequest_DPoP(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	assertions := oauth2.NewDefaultAssertionRegistry(clientStore, nil)
-
-	cibaSvc := &service.CIBAService{
-		Clients:    clientStore,
-		CIBA:       cibaStore,
-		Generator:  gen,
-		Auth:       memory.FixedAuthenticator{Owner: "user-fapi"},
-		Assertions: assertions,
-		Clock:      oauth2.RealClock{},
-		Config:     cfg,
-		Issuer:     issuer,
+	inst, err := issuer.NewInstance(issuer.BuildOptions{
+		Issuer:      issuerURL,
+		ClientStore: clientStore,
+		Keys:        ks,
+		Config:      cfg,
+		Auth:        memory.FixedAuthenticator{Owner: "user-fapi"},
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
-	tokenSvc := &service.TokenService{
-		Clients:    clientStore,
-		Codes:      memory.NewCodeStore(),
-		CIBA:       cibaStore,
-		Tokens:     tokenStore,
-		Generator:  gen,
-		Assertions: assertions,
-		Clock:      oauth2.RealClock{},
-		Config:     cfg,
-		Issuer:     issuer,
-		IDTokens:   oauth2.KeySetIDTokenSigner{Keys: ks},
-	}
-
-	ts := httptest.NewServer((&oauthhttp.Server{
-		Token:  tokenSvc,
-		CIBA:   cibaSvc,
-		Issuer: issuer,
-	}).Handler())
+	ts := startTestServer(t, inst)
 	defer ts.Close()
 
 	signClientAssertion := func(jti string) string {
@@ -118,7 +94,7 @@ func TestFAPICIBAFlow_PrivateKeyJWT_SignedRequest_DPoP(t *testing.T) {
 		payload, _ := json.Marshal(map[string]any{
 			"iss": "fapi-ciba-client",
 			"sub": "fapi-ciba-client",
-			"aud": issuer,
+			"aud": issuerURL,
 			"iat": now.Unix(),
 			"exp": now.Add(2 * time.Minute).Unix(),
 			"jti": jti,
@@ -166,7 +142,7 @@ func TestFAPICIBAFlow_PrivateKeyJWT_SignedRequest_DPoP(t *testing.T) {
 	now := time.Now().UTC()
 	reqObjPayload, _ := json.Marshal(map[string]any{
 		"iss":             "fapi-ciba-client",
-		"aud":             issuer,
+		"aud":             issuerURL,
 		"iat":             now.Unix(),
 		"nbf":             now.Unix(),
 		"exp":             now.Add(5 * time.Minute).Unix(),
@@ -236,7 +212,7 @@ func TestFAPICIBAFlow_PrivateKeyJWT_SignedRequest_DPoP(t *testing.T) {
 	dpopPayload, _ := json.Marshal(map[string]any{
 		"jti": "dpop-jti-1",
 		"htm": "POST",
-		"htu": issuer + "/token",
+		"htu": issuerURL + "/token",
 		"iat": time.Now().UTC().Unix(),
 	})
 	dpopProof, err := jws.Sign(jws.Header{
