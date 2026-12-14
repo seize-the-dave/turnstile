@@ -36,6 +36,7 @@ func (s *ClientStore) SaveClient(_ context.Context, c *oauth2.Client) error {
 	defer s.mu.Unlock()
 	cp := *c
 	cp.RedirectURIs = append([]string(nil), c.RedirectURIs...)
+	cp.PostLogoutRedirectURIs = append([]string(nil), c.PostLogoutRedirectURIs...)
 	cp.GrantTypes = append([]oauth2.GrantType(nil), c.GrantTypes...)
 	cp.Scopes = append(oauth2.Scope(nil), c.Scopes...)
 	cp.AccessTokenAudiences = append([]string(nil), c.AccessTokenAudiences...)
@@ -78,6 +79,7 @@ func (s *ClientStore) GetClient(_ context.Context, clientID string) (*oauth2.Cli
 	}
 	cp := *c
 	cp.RedirectURIs = append([]string(nil), c.RedirectURIs...)
+	cp.PostLogoutRedirectURIs = append([]string(nil), c.PostLogoutRedirectURIs...)
 	cp.GrantTypes = append([]oauth2.GrantType(nil), c.GrantTypes...)
 	cp.Scopes = append(oauth2.Scope(nil), c.Scopes...)
 	cp.AccessTokenAudiences = append([]string(nil), c.AccessTokenAudiences...)
@@ -384,6 +386,31 @@ func (s *TokenStore) RevokeClientTokens(_ context.Context, clientID string) erro
 		if rec.ClientID == clientID {
 			delete(s.refresh, k)
 		}
+	}
+	return nil
+}
+
+// RevokeByResourceOwner implements oauth2.TokenStore.
+func (s *TokenStore) RevokeByResourceOwner(_ context.Context, subject, clientID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for k, rec := range s.access {
+		if rec.ResourceOwner != subject {
+			continue
+		}
+		if clientID != "" && rec.ClientID != clientID {
+			continue
+		}
+		delete(s.access, k)
+	}
+	for k, rec := range s.refresh {
+		if rec.ResourceOwner != subject {
+			continue
+		}
+		if clientID != "" && rec.ClientID != clientID {
+			continue
+		}
+		delete(s.refresh, k)
 	}
 	return nil
 }

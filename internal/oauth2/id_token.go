@@ -36,6 +36,42 @@ func (s KeySetIDTokenSigner) SignIDToken(claims jwt.Claims) (string, error) {
 	return s.Keys.SignCompact(jws.Header{Type: jwt.HeaderTypeJWT}, payload)
 }
 
+// VerifyIDTokenHint verifies an id_token_hint for RP-Initiated Logout.
+// Signature and issuer are required; expiration is intentionally not enforced
+// (OpenID Connect RP-Initiated Logout 1.0 allows expired ID Tokens as hints).
+// When expectedAud is non-empty it must appear in the token audience.
+func VerifyIDTokenHint(compact string, keys *jwa.KeySet, issuer, expectedAud string) (*jwt.Token, error) {
+	if keys == nil {
+		return nil, fmt.Errorf("%w: key set is nil", jwt.ErrInvalidToken)
+	}
+	compact = strings.TrimSpace(compact)
+	if compact == "" {
+		return nil, fmt.Errorf("%w: empty id_token_hint", jwt.ErrInvalidToken)
+	}
+	tok, err := jwt.ParseAndVerify(compact, keys.VerifyOptions())
+	if err != nil {
+		return nil, err
+	}
+	if tok.Header.Algorithm == jwt.AlgorithmNone {
+		return nil, jwt.ErrUnsecuredRejected
+	}
+	if typ := tok.Header.Type; typ != "" && typ != jwt.HeaderTypeJWT {
+		return nil, fmt.Errorf("%w: unexpected typ %q", jwt.ErrInvalidToken, typ)
+	}
+	wantIss := strings.TrimRight(strings.TrimSpace(issuer), "/")
+	gotIss := strings.TrimRight(tok.Claims.Issuer, "/")
+	if wantIss == "" || gotIss != wantIss {
+		return nil, fmt.Errorf("%w: got %q want %q", jwt.ErrInvalidIssuer, tok.Claims.Issuer, issuer)
+	}
+	if strings.TrimSpace(tok.Claims.Subject) == "" {
+		return nil, fmt.Errorf("%w: missing sub", jwt.ErrInvalidSubject)
+	}
+	if expectedAud != "" && !tok.Claims.Audience.Contains(expectedAud) {
+		return nil, fmt.Errorf("%w: missing %q", jwt.ErrInvalidAudience, expectedAud)
+	}
+	return tok, nil
+}
+
 // BuildIDTokenClaims constructs OpenID Connect Core ID Token claims.
 // amr values are normalized before inclusion (RFC 8176 / OIDC Core).
 // acr is included when non-empty (OIDC / RFC 9470).

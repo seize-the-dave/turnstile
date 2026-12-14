@@ -5,6 +5,7 @@
       "client_secret": "demo-secret",
       "type": "confidential",
       "redirect_uris": ["http://localhost:9000/callback"],
+      "post_logout_redirect_uris": ["http://localhost:9000/logout"],
       "grant_types": [
         "authorization_code",
         "client_credentials",

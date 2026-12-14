@@ -72,6 +72,28 @@ func TestAllowsRedirectURILoopbackAnyPort(t *testing.T) {
 	}
 }
 
+func TestAllowsPostLogoutRedirectURI(t *testing.T) {
+	t.Parallel()
+	c := &oauth2.Client{
+		PostLogoutRedirectURIs: []string{
+			"https://app.example/logout",
+			"http://127.0.0.1:51004/logged-out",
+		},
+	}
+	if !c.AllowsPostLogoutRedirectURI("https://app.example/logout") {
+		t.Fatal("exact https")
+	}
+	if !c.AllowsPostLogoutRedirectURI("http://127.0.0.1:61234/logged-out") {
+		t.Fatal("loopback any port")
+	}
+	if c.AllowsPostLogoutRedirectURI("https://evil.example/logout") {
+		t.Fatal("unregistered URI must be rejected")
+	}
+	if c.AllowsRedirectURI("https://app.example/logout") {
+		t.Fatal("post-logout URIs must not satisfy AllowsRedirectURI")
+	}
+}
+
 func TestAllowsRedirectURIExactNonLoopback(t *testing.T) {
 	t.Parallel()
 	c := &oauth2.Client{RedirectURIs: []string{"https://app.example/cb"}}

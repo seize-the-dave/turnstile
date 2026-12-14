@@ -182,6 +182,7 @@ func TestWellKnownOpenIDConfiguration(t *testing.T) {
 		"authorization_endpoint",
 		"token_endpoint",
 		"userinfo_endpoint",
+		"end_session_endpoint",
 		"jwks_uri",
 		"response_types_supported",
 		"subject_types_supported",
@@ -199,6 +200,9 @@ func TestWellKnownOpenIDConfiguration(t *testing.T) {
 	}
 	if doc["userinfo_endpoint"] != "https://op.example.com/userinfo" {
 		t.Fatalf("userinfo_endpoint %v", doc["userinfo_endpoint"])
+	}
+	if doc["end_session_endpoint"] != "https://op.example.com/logout" {
+		t.Fatalf("end_session_endpoint %v", doc["end_session_endpoint"])
 	}
 	if doc["jwks_uri"] != "https://op.example.com/.well-known/jwks.json" {
 		t.Fatalf("jwks_uri %v", doc["jwks_uri"])

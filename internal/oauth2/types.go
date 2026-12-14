@@ -58,8 +58,10 @@ type Client struct {
 	// ApplicationType is optional: "native" (RFC 8252) or "web" (RFC 10017).
 	ApplicationType ApplicationType
 	RedirectURIs    []string
-	GrantTypes      []GrantType
-	Scopes          Scope
+	// PostLogoutRedirectURIs are registered URIs for OIDC RP-Initiated Logout.
+	PostLogoutRedirectURIs []string
+	GrantTypes             []GrantType
+	Scopes                 Scope
 	// AccessTokenFormat defaults to opaque when empty.
 	AccessTokenFormat AccessTokenFormat
 	// AccessTokenAudiences are JWT "aud" values when AccessTokenFormat is jwt.
@@ -250,6 +252,22 @@ type RevokeRequest struct {
 	TokenTypeHint TokenTypeHint
 	ClientID      string
 	ClientSecret  string
+}
+
+// LogoutRequest holds OpenID Connect RP-Initiated Logout parameters.
+type LogoutRequest struct {
+	IDTokenHint           string
+	ClientID              string
+	PostLogoutRedirectURI string
+	State                 string
+}
+
+// LogoutResult is the outcome of RP-Initiated Logout.
+type LogoutResult struct {
+	// RedirectURI is the absolute URL to redirect the user agent to, if any.
+	RedirectURI string
+	Subject     string
+	ClientID    string
 }
 
 // IntrospectRequest holds token introspection parameters (RFC 7662).

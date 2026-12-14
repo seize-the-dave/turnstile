@@ -23,6 +23,7 @@ type ClientEntry struct {
 	Type                            string   `json:"type"`
 	ApplicationType                 string   `json:"application_type,omitempty"` // native | web (RFC 8252 / RFC 10017)
 	RedirectURIs                    []string `json:"redirect_uris"`
+	PostLogoutRedirectURIs          []string `json:"post_logout_redirect_uris,omitempty"`
 	GrantTypes                      []string `json:"grant_types"`
 	Scopes                          []string `json:"scopes"`
 	ScopesString                    string   `json:"scopes_string,omitempty"` // alternative: space-delimited
@@ -112,6 +113,11 @@ func (e *ClientEntry) toClient() (*oauth2.Client, error) {
 			return nil, fmt.Errorf("redirect_uris[%d]: %w", i, err)
 		}
 	}
+	for i, uri := range e.PostLogoutRedirectURIs {
+		if err := oauth2.ValidateRegisteredRedirectURI(uri, appType); err != nil {
+			return nil, fmt.Errorf("post_logout_redirect_uris[%d]: %w", i, err)
+		}
+	}
 	authMethod := strings.TrimSpace(e.TokenEndpointAuthMethod)
 	mtlsAuth := authMethod == oauth2.ClientAuthTLSClientAuth || authMethod == oauth2.ClientAuthSelfSignedTLSClientAuth
 	var secretHash []byte
@@ -145,6 +151,7 @@ func (e *ClientEntry) toClient() (*oauth2.Client, error) {
 		Type:                            ctype,
 		ApplicationType:                 appType,
 		RedirectURIs:                    append([]string(nil), e.RedirectURIs...),
+		PostLogoutRedirectURIs:          append([]string(nil), e.PostLogoutRedirectURIs...),
 		GrantTypes:                      grants,
 		Scopes:                          scope,
 		AccessTokenFormat:               format,

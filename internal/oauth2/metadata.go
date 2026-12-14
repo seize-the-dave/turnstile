@@ -133,6 +133,7 @@ type OpenIDProviderMetadata struct {
 	AuthorizationEndpoint                      string   `json:"authorization_endpoint"`
 	TokenEndpoint                              string   `json:"token_endpoint"`
 	UserInfoEndpoint                           string   `json:"userinfo_endpoint"`
+	EndSessionEndpoint                         string   `json:"end_session_endpoint,omitempty"`
 	JWKSURI                                    string   `json:"jwks_uri"`
 	RevocationEndpoint                         string   `json:"revocation_endpoint,omitempty"`
 	IntrospectionEndpoint                      string   `json:"introspection_endpoint,omitempty"`
@@ -178,6 +179,7 @@ func BuildOpenIDProviderMetadata(issuer string, idTokenAlgs []string) OpenIDProv
 		AuthorizationEndpoint:                      as.AuthorizationEndpoint,
 		TokenEndpoint:                              as.TokenEndpoint,
 		UserInfoEndpoint:                           as.Issuer + "/userinfo",
+		EndSessionEndpoint:                         as.Issuer + "/logout",
 		JWKSURI:                                    as.JWKSURI,
 		RevocationEndpoint:                         as.RevocationEndpoint,
 		IntrospectionEndpoint:                      as.IntrospectionEndpoint,
