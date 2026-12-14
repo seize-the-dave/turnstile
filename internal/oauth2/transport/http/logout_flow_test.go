@@ -116,6 +116,97 @@ func TestRPInitiatedLogoutFlow(t *testing.T) {
 	}
 }
 
+func TestFrontChannelLogoutFlowRendersIframes(t *testing.T) {
+	t.Parallel()
+	secret := "s3cret"
+	postLogout := "https://client.example/logged-out"
+	frontChannel := "https://client.example/frontchannel-logout"
+	inst := newTestIssuerInstance(t, "https://as.example.com", func(clientStore *memory.ClientStore) {
+		clientStore.Register(&oauth2.Client{
+			ID:                        "test-client",
+			SecretHash:                oauth2.HashToken(secret),
+			Type:                      oauth2.ClientConfidential,
+			RedirectURIs:              []string{"https://client.example/cb"},
+			PostLogoutRedirectURIs:    []string{postLogout},
+			FrontChannelLogoutURI:     frontChannel,
+			FrontChannelLogoutSessionRequired: true,
+			GrantTypes: []oauth2.GrantType{
+				oauth2.GrantAuthorizationCode,
+				oauth2.GrantRefreshToken,
+			},
+			Scopes: oauth2.ParseScope("openid profile"),
+		})
+	})
+	srv := startTestServer(t, inst)
+	defer srv.Close()
+
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}}
+	authURL := srv.URL + "/authorize?" + url.Values{
+		"response_type": {"code"},
+		"client_id":     {"test-client"},
+		"redirect_uri":  {"https://client.example/cb"},
+		"scope":         {"openid profile"},
+	}.Encode()
+	resp, err := client.Get(authURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	code := mustQuery(t, resp.Header.Get("Location")).Get("code")
+
+	form := url.Values{
+		"grant_type":   {"authorization_code"},
+		"code":         {code},
+		"redirect_uri": {"https://client.example/cb"},
+	}
+	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/token", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.SetBasicAuth("test-client", secret)
+	resp, err = client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tok map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&tok); err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	idToken, _ := tok["id_token"].(string)
+	if idToken == "" {
+		t.Fatal("missing id_token")
+	}
+
+	logoutURL := srv.URL + "/logout?" + url.Values{
+		"id_token_hint":            {idToken},
+		"post_logout_redirect_uri": {postLogout},
+		"state":                    {"bye"},
+	}.Encode()
+	resp, err = client.Get(logoutURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("logout status %d", resp.StatusCode)
+	}
+	if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
+		t.Fatalf("content-type %q", ct)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	htmlBody := string(body)
+	if !strings.Contains(htmlBody, `iframe src="https://client.example/frontchannel-logout?`) {
+		t.Fatalf("missing frontchannel iframe: %s", htmlBody)
+	}
+	if !strings.Contains(htmlBody, "iss=https") || !strings.Contains(htmlBody, "sid=") {
+		t.Fatalf("missing iss/sid in iframe: %s", htmlBody)
+	}
+	if !strings.Contains(htmlBody, postLogout) {
+		t.Fatalf("missing post-logout redirect: %s", htmlBody)
+	}
+}
+
 func TestLogoutRejectsBadPostLogoutRedirect(t *testing.T) {
 	t.Parallel()
 	secret := "s3cret"

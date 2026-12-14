@@ -39,19 +39,22 @@ func TestOpenIDConnectIDTokenAndUserInfo(t *testing.T) {
 	})
 	codes := memory.NewCodeStore()
 	tokens := memory.NewTokenStore()
+	sessions := memory.NewSessionStore()
 	authSvc := &service.AuthorizeService{
-		Clients: clients,
-		Codes:   codes,
-		Tokens:  oauth2.DefaultTokenGenerator{},
-		Auth:    memory.FixedAuthenticator{Owner: "alice"},
-		Clock:   oauth2.RealClock{},
-		Config:  oauth2.DefaultConfig(),
-		Issuer:  "https://as.example",
+		Clients:  clients,
+		Codes:    codes,
+		Sessions: sessions,
+		Tokens:   oauth2.DefaultTokenGenerator{},
+		Auth:     memory.FixedAuthenticator{Owner: "alice"},
+		Clock:    oauth2.RealClock{},
+		Config:   oauth2.DefaultConfig(),
+		Issuer:   "https://as.example",
 	}
 	tokSvc := &service.TokenService{
 		Clients:   clients,
 		Codes:     codes,
 		Tokens:    tokens,
+		Sessions:  sessions,
 		Generator: oauth2.DefaultTokenGenerator{},
 		Clock:     oauth2.RealClock{},
 		Config:    oauth2.DefaultConfig(),
@@ -98,6 +101,9 @@ func TestOpenIDConnectIDTokenAndUserInfo(t *testing.T) {
 	}
 	if claims["iss"] != "https://as.example" {
 		t.Fatalf("iss=%v", claims["iss"])
+	}
+	if sid, _ := claims["sid"].(string); sid == "" {
+		t.Fatalf("expected sid claim, claims=%v", claims)
 	}
 	amr, ok := claims["amr"].([]any)
 	if !ok || len(amr) != 1 || amr[0] != oauth2.AMRPassword {

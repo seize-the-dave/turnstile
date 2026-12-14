@@ -67,6 +67,9 @@ func TestBuildOpenIDProviderMetadata(t *testing.T) {
 	if m.EndSessionEndpoint != "https://op.example.com/logout" {
 		t.Fatalf("end_session %q", m.EndSessionEndpoint)
 	}
+	if !m.FrontChannelLogoutSupported || !m.FrontChannelLogoutSessionSupported {
+		t.Fatal("expected frontchannel logout discovery flags")
+	}
 	if m.JWKSURI != "https://op.example.com/.well-known/jwks.json" {
 		t.Fatalf("jwks_uri %q", m.JWKSURI)
 	}

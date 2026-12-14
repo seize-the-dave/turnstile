@@ -60,8 +60,12 @@ type Client struct {
 	RedirectURIs    []string
 	// PostLogoutRedirectURIs are registered URIs for OIDC RP-Initiated Logout.
 	PostLogoutRedirectURIs []string
-	GrantTypes             []GrantType
-	Scopes                 Scope
+	// FrontChannelLogoutURI is the RP iframe logout URL (OIDC Front-Channel Logout 1.0).
+	FrontChannelLogoutURI string
+	// FrontChannelLogoutSessionRequired requires iss+sid on front-channel logout requests.
+	FrontChannelLogoutSessionRequired bool
+	GrantTypes                        []GrantType
+	Scopes                            Scope
 	// AccessTokenFormat defaults to opaque when empty.
 	AccessTokenFormat AccessTokenFormat
 	// AccessTokenAudiences are JWT "aud" values when AccessTokenFormat is jwt.
@@ -155,6 +159,8 @@ type AuthorizationCode struct {
 	MaxAgeSet bool
 	// AMR are RFC 8176 Authentication Method Reference values from authentication.
 	AMR []string
+	// SessionID is the OP session identifier (OIDC sid) bound at authorization time.
+	SessionID string
 }
 
 // AccessToken record stored server-side; plain token is returned once to the client.
@@ -262,12 +268,15 @@ type LogoutRequest struct {
 	State                 string
 }
 
-// LogoutResult is the outcome of RP-Initiated Logout.
+// LogoutResult is the outcome of RP-Initiated Logout (and related front-channel side-effects).
 type LogoutResult struct {
 	// RedirectURI is the absolute URL to redirect the user agent to, if any.
 	RedirectURI string
 	Subject     string
 	ClientID    string
+	SessionID   string
+	// FrontChannelLogoutURLs are RP iframe targets (OIDC Front-Channel Logout 1.0).
+	FrontChannelLogoutURLs []string
 }
 
 // IntrospectRequest holds token introspection parameters (RFC 7662).

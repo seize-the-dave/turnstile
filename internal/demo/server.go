@@ -115,6 +115,7 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("GET /callback", s.handleCallback)
 	mux.HandleFunc("GET /logout", s.handleLogoutDone)
+	mux.HandleFunc("GET /frontchannel-logout", s.handleFrontChannelLogout)
 
 	mux.HandleFunc("GET /api/config", s.handleConfig)
 	mux.HandleFunc("GET /api/session", s.handleSession)
@@ -367,6 +368,28 @@ func (s *Server) handleLogoutDone(w http.ResponseWriter, r *http.Request) {
 	d.IDToken = ""
 	s.Sessions.Put(sid, d)
 	http.Redirect(w, r, "/?logout=ok", http.StatusFound)
+}
+
+// handleFrontChannelLogout clears the playground session when the OP loads this URL in an iframe.
+func (s *Server) handleFrontChannelLogout(w http.ResponseWriter, r *http.Request) {
+	iss := strings.TrimSpace(r.URL.Query().Get("iss"))
+	sidClaim := strings.TrimSpace(r.URL.Query().Get("sid"))
+	if iss != "" && !strings.EqualFold(strings.TrimRight(iss, "/"), strings.TrimRight(s.Config.Issuer, "/")) {
+		w.Header().Set("Cache-Control", "no-store")
+		http.Error(w, "issuer mismatch", http.StatusBadRequest)
+		return
+	}
+	d, sid := s.loadOrCreateSession(w, r)
+	if sidClaim != "" || iss != "" {
+		d.AccessToken = ""
+		d.RefreshToken = ""
+		d.IDToken = ""
+		s.Sessions.Put(sid, d)
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte("<!DOCTYPE html><html><body>ok</body></html>"))
 }
 
 func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {

@@ -12,17 +12,20 @@ import (
 	"go.opentelemetry.io/otel/codes"
 )
 
-// LogoutService implements OpenID Connect RP-Initiated Logout 1.0.
+// LogoutService implements OpenID Connect RP-Initiated Logout 1.0 and
+// triggers Front-Channel Logout iframe targets when registered.
 type LogoutService struct {
 	Clients    oauth2.ClientStore
 	Tokens     oauth2.TokenStore
+	Sessions   oauth2.SessionStore
 	Keys       *jwa.KeySet
 	Issuer     string
 	Instrument *telemetry.Instrumentation
 }
 
 // Logout ends the OP session for the identified end-user and optionally returns a redirect URL.
-// Without a real browser login session, logout revokes outstanding tokens for the subject.
+// Without a real browser login session, logout revokes outstanding tokens for the subject and
+// returns front-channel logout iframe URLs for RPs bound to the OP session.
 func (s *LogoutService) Logout(ctx context.Context, req oauth2.LogoutRequest) (*oauth2.LogoutResult, error) {
 	tr := s.tracer()
 	ctx, span := tr.Start(ctx, "LogoutService.Logout")
@@ -34,6 +37,7 @@ func (s *LogoutService) Logout(ctx context.Context, req oauth2.LogoutRequest) (*
 	state := req.State
 
 	var subject string
+	var sessionID string
 	if hint != "" {
 		tok, err := oauth2.VerifyIDTokenHint(hint, s.Keys, s.Issuer, clientID)
 		if err != nil {
@@ -42,6 +46,7 @@ func (s *LogoutService) Logout(ctx context.Context, req oauth2.LogoutRequest) (*
 			return nil, errObj
 		}
 		subject = tok.Claims.Subject
+		sessionID = oauth2.SessionIDFromClaims(tok.Claims)
 		if clientID == "" {
 			if len(tok.Claims.Audience) == 0 {
 				errObj := oauth2.NewError(oauth2.ErrInvalidRequest, "id_token_hint missing aud")
@@ -58,6 +63,9 @@ func (s *LogoutService) Logout(ctx context.Context, req oauth2.LogoutRequest) (*
 			attribute.String("client_id", clientID),
 			attribute.String("subject", subject),
 		)
+		if sessionID != "" {
+			span.SetAttributes(attribute.String("sid", sessionID))
+		}
 	}
 
 	if postLogout != "" {
@@ -79,6 +87,12 @@ func (s *LogoutService) Logout(ctx context.Context, req oauth2.LogoutRequest) (*
 		}
 	}
 
+	frontChannelURLs, err := s.frontChannelLogoutURLs(ctx, sessionID, clientID)
+	if err != nil {
+		recordSpanError(span, err)
+		return nil, err
+	}
+
 	if subject != "" {
 		if err := s.Tokens.RevokeByResourceOwner(ctx, subject, ""); err != nil {
 			errObj := oauth2.NewError(oauth2.ErrServerError, "logout failed")
@@ -86,10 +100,19 @@ func (s *LogoutService) Logout(ctx context.Context, req oauth2.LogoutRequest) (*
 			return nil, errObj
 		}
 	}
+	if s.Sessions != nil && sessionID != "" {
+		if err := s.Sessions.EndSession(ctx, sessionID); err != nil {
+			errObj := oauth2.NewError(oauth2.ErrServerError, "failed to end session")
+			recordSpanError(span, errObj)
+			return nil, errObj
+		}
+	}
 
 	result := &oauth2.LogoutResult{
-		Subject:  subject,
-		ClientID: clientID,
+		Subject:                subject,
+		ClientID:               clientID,
+		SessionID:              sessionID,
+		FrontChannelLogoutURLs: frontChannelURLs,
 	}
 	if postLogout != "" {
 		loc, err := buildLogoutRedirect(postLogout, state)
@@ -102,6 +125,53 @@ func (s *LogoutService) Logout(ctx context.Context, req oauth2.LogoutRequest) (*
 	}
 	span.SetStatus(codes.Ok, "")
 	return result, nil
+}
+
+func (s *LogoutService) frontChannelLogoutURLs(ctx context.Context, sessionID, initiatingClientID string) ([]string, error) {
+	if s.Clients == nil || s.Issuer == "" {
+		return nil, nil
+	}
+	clientIDs := make([]string, 0)
+	seen := make(map[string]struct{})
+	if s.Sessions != nil && sessionID != "" {
+		ids, err := s.Sessions.Clients(ctx, sessionID)
+		if err != nil {
+			return nil, oauth2.NewError(oauth2.ErrServerError, "failed to list session clients")
+		}
+		for _, id := range ids {
+			if _, ok := seen[id]; ok {
+				continue
+			}
+			seen[id] = struct{}{}
+			clientIDs = append(clientIDs, id)
+		}
+	}
+	if initiatingClientID != "" {
+		if _, ok := seen[initiatingClientID]; !ok {
+			clientIDs = append(clientIDs, initiatingClientID)
+		}
+	}
+	if len(clientIDs) == 0 {
+		return nil, nil
+	}
+
+	urls := make([]string, 0, len(clientIDs))
+	for _, id := range clientIDs {
+		client, err := s.Clients.GetClient(ctx, id)
+		if err != nil || client == nil || strings.TrimSpace(client.FrontChannelLogoutURI) == "" {
+			continue
+		}
+		if sessionID == "" {
+			// Without sid we cannot satisfy session-required clients, and cannot send iss alone.
+			continue
+		}
+		u, err := oauth2.BuildFrontChannelLogoutURL(client.FrontChannelLogoutURI, s.Issuer, sessionID)
+		if err != nil {
+			return nil, oauth2.NewError(oauth2.ErrServerError, "invalid frontchannel_logout_uri")
+		}
+		urls = append(urls, u)
+	}
+	return urls, nil
 }
 
 func buildLogoutRedirect(redirectURI, state string) (string, error) {

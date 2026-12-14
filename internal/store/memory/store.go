@@ -37,6 +37,8 @@ func (s *ClientStore) SaveClient(_ context.Context, c *oauth2.Client) error {
 	cp := *c
 	cp.RedirectURIs = append([]string(nil), c.RedirectURIs...)
 	cp.PostLogoutRedirectURIs = append([]string(nil), c.PostLogoutRedirectURIs...)
+	cp.FrontChannelLogoutURI = c.FrontChannelLogoutURI
+	cp.FrontChannelLogoutSessionRequired = c.FrontChannelLogoutSessionRequired
 	cp.GrantTypes = append([]oauth2.GrantType(nil), c.GrantTypes...)
 	cp.Scopes = append(oauth2.Scope(nil), c.Scopes...)
 	cp.AccessTokenAudiences = append([]string(nil), c.AccessTokenAudiences...)
@@ -80,6 +82,8 @@ func (s *ClientStore) GetClient(_ context.Context, clientID string) (*oauth2.Cli
 	cp := *c
 	cp.RedirectURIs = append([]string(nil), c.RedirectURIs...)
 	cp.PostLogoutRedirectURIs = append([]string(nil), c.PostLogoutRedirectURIs...)
+	cp.FrontChannelLogoutURI = c.FrontChannelLogoutURI
+	cp.FrontChannelLogoutSessionRequired = c.FrontChannelLogoutSessionRequired
 	cp.GrantTypes = append([]oauth2.GrantType(nil), c.GrantTypes...)
 	cp.Scopes = append(oauth2.Scope(nil), c.Scopes...)
 	cp.AccessTokenAudiences = append([]string(nil), c.AccessTokenAudiences...)

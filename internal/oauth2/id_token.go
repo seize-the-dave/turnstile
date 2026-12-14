@@ -75,7 +75,8 @@ func VerifyIDTokenHint(compact string, keys *jwa.KeySet, issuer, expectedAud str
 // BuildIDTokenClaims constructs OpenID Connect Core ID Token claims.
 // amr values are normalized before inclusion (RFC 8176 / OIDC Core).
 // acr is included when non-empty (OIDC / RFC 9470).
-func BuildIDTokenClaims(issuer, clientID, subject, nonce string, authTime, now, expires time.Time, amr []string, acr string) jwt.Claims {
+// sid is included when non-empty (OIDC Front-Channel Logout / Session Management).
+func BuildIDTokenClaims(issuer, clientID, subject, nonce string, authTime, now, expires time.Time, amr []string, acr, sid string) jwt.Claims {
 	claims := jwt.Claims{
 		Issuer:    issuer,
 		Subject:   subject,
@@ -96,5 +97,17 @@ func BuildIDTokenClaims(issuer, clientID, subject, nonce string, authTime, now, 
 	if acr = strings.TrimSpace(acr); acr != "" {
 		claims.Private["acr"] = acr
 	}
+	if sid = strings.TrimSpace(sid); sid != "" {
+		claims.Private["sid"] = sid
+	}
 	return claims
+}
+
+// SessionIDFromClaims returns the OIDC sid claim from ID Token claims, if present.
+func SessionIDFromClaims(claims jwt.Claims) string {
+	if claims.Private == nil {
+		return ""
+	}
+	sid, _ := claims.Private["sid"].(string)
+	return strings.TrimSpace(sid)
 }
