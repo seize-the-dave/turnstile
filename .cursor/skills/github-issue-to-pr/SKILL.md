@@ -1,6 +1,10 @@
 ---
 name: github-issue-to-pr
-description: Implements a GitHub issue end-to-end: read the issue, create a feature branch, implement and test, open a pull request with gh. Use when the user names an issue number or URL, says "implement issue", "work on #N", or wants issue-driven delivery with a PR.
+description: >-
+  Implements a GitHub issue end-to-end: read the issue, create a feature
+  branch, implement and test, open a pull request with gh. Use for
+  /github-issue-to-pr, an issue number or URL, "implement issue",
+  "work on #N", or issue-driven delivery with a PR.
 ---
 
 # GitHub issue to pull request
