@@ -174,6 +174,7 @@ type OpenIDProviderMetadata struct {
 	TokenEndpoint                                             string   `json:"token_endpoint"`
 	UserInfoEndpoint                                          string   `json:"userinfo_endpoint"`
 	EndSessionEndpoint                                        string   `json:"end_session_endpoint,omitempty"`
+	CheckSessionIframe                                        string   `json:"check_session_iframe,omitempty"`
 	FrontChannelLogoutSupported                               bool     `json:"frontchannel_logout_supported,omitempty"`
 	FrontChannelLogoutSessionSupported                        bool     `json:"frontchannel_logout_session_supported,omitempty"`
 	JWKSURI                                                   string   `json:"jwks_uri"`
@@ -224,6 +225,7 @@ func BuildOpenIDProviderMetadata(issuer string, idTokenAlgs []string) OpenIDProv
 		TokenEndpoint:                          as.TokenEndpoint,
 		UserInfoEndpoint:                       as.Issuer + "/userinfo",
 		EndSessionEndpoint:                     as.Issuer + "/logout",
+		CheckSessionIframe:                     as.Issuer + "/check_session_iframe",
 		FrontChannelLogoutSupported:            true,
 		FrontChannelLogoutSessionSupported:     true,
 		JWKSURI:                                as.JWKSURI,

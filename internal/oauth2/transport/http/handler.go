@@ -117,6 +117,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /userinfo", s.wrap(s.withIssuer(s.handleUserInfo)))
 	mux.Handle("GET /logout", s.wrap(s.withIssuer(s.handleLogout)))
 	mux.Handle("POST /logout", s.wrap(s.withIssuer(s.handleLogout)))
+	mux.Handle("GET /check_session_iframe", s.wrap(s.withIssuer(s.handleCheckSessionIframe)))
 	mux.Handle("GET /.well-known/openid-configuration", s.wrap(s.withIssuer(s.handleOpenIDConfiguration)))
 
 	h := http.Handler(mux)
@@ -211,7 +212,11 @@ func (s *Server) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	redirect, err := buildAuthorizeRedirect(req.RedirectURI, result.Code, result.State, "", "", inst.Issuer)
+	if result.SessionID != "" {
+		setOPBrowserStateCookie(w, r, inst.Issuer, result.SessionID)
+	}
+
+	redirect, err := buildAuthorizeRedirect(req.RedirectURI, result.Code, result.State, "", "", inst.Issuer, result.SessionState)
 	if err != nil {
 		http.Error(w, "server error", http.StatusInternalServerError)
 		return
@@ -441,7 +446,7 @@ func (s *Server) writeAuthorizeError(w http.ResponseWriter, r *http.Request, req
 		issuerURL = inst.Issuer
 	}
 	if req != nil && inst != nil && authorizeMayRedirect(r.Context(), inst.Authorize.Clients, req, oe) {
-		loc, errBuild := buildAuthorizeRedirect(redirectURI, "", state, string(oe.Code), oe.Description, issuerURL)
+		loc, errBuild := buildAuthorizeRedirect(redirectURI, "", state, string(oe.Code), oe.Description, issuerURL, "")
 		if errBuild == nil {
 			http.Redirect(w, r, loc, http.StatusFound)
 			return
@@ -486,7 +491,7 @@ func authorizeMayRedirect(ctx context.Context, clients oauth2.ClientStore, req *
 //	"In authorization responses to the client, including error responses,
 //	an authorization server supporting this specification MUST indicate
 //	its identity by including the iss parameter in the response."
-func buildAuthorizeRedirect(base, code, state, errCode, errDesc, issuer string) (string, error) {
+func buildAuthorizeRedirect(base, code, state, errCode, errDesc, issuer, sessionState string) (string, error) {
 	u, err := url.Parse(base)
 	if err != nil {
 		return "", err
@@ -506,6 +511,9 @@ func buildAuthorizeRedirect(base, code, state, errCode, errDesc, issuer string) 
 	}
 	if issuer != "" {
 		q.Set("iss", issuer)
+	}
+	if sessionState != "" {
+		q.Set("session_state", sessionState)
 	}
 	u.RawQuery = q.Encode()
 	return u.String(), nil

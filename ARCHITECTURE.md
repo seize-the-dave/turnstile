@@ -65,6 +65,7 @@ OAuth 2.0 authorization server implementing [RFC 6749](https://www.rfc-editor.or
 | OpenID Connect Discovery 1.0 | `GET /.well-known/openid-configuration`; OP metadata overlaps RFC 8414 fields (`grant_types_supported`, revoke/introspect/PAR, PKCE, JAR); `end_session_endpoint` |
 | OpenID Connect RP-Initiated Logout 1.0 | `GET/POST /logout` with `id_token_hint` / `post_logout_redirect_uri` / `state`; revokes tokens for `sub`; client `post_logout_redirect_uris` |
 | OpenID Connect Front-Channel Logout 1.0 | On logout, HTML page with iframes to RP `frontchannel_logout_uri?iss=&sid=`; ID Token `sid`; discovery `frontchannel_logout_*`; note: third-party cookie / iframe restrictions may limit reliability |
+| OpenID Connect Session Management 1.0 | `session_state` on OIDC authorize redirects; `GET /check_session_iframe` OP iframe (`postMessage` `"unchanged"`/`"changed"`/`"error"`); `op_browser_state` cookie bound to `sid` (cleared on `/logout`); discovery `check_session_iframe` |
 | OpenID Connect CIBA | `POST /bc_authorize` + poll `grant_type=urn:openid:params:grant-type:ciba`; demo approval at `/ciba`; metadata `backchannel_authentication_endpoint` |
 | RFC 8176 Authentication Method Reference | `amr` on ID Tokens from `ResourceOwnerAuthenticator`; registry helpers in `internal/oauth2/amr.go`; optional client `required_amr` policy |
 | RFC 10070 Assertion aud | Client-auth JWT `aud` must be sole AS issuer; grants may use issuer or token endpoint; `typ=client-authentication+jwt` accepted (missing typ allowed) |
@@ -143,6 +144,17 @@ WWW-Authenticate: Bearer error="insufficient_user_authentication",
 - Requires the authenticator ACR to satisfy requested `acr_values` (otherwise `unmet_authentication_requirements`)
 - Requires `auth_time` within `max_age` when present
 - Emits `acr` and `auth_time` on ID Tokens, JWT access tokens, and introspection so the RS can re-evaluate
+
+### OIDC Session Management 1.0 & browser constraints
+
+OpenID Connect Session Management 1.0 relies on a hidden cross-origin OP iframe (`GET /check_session_iframe`) reading an OP-origin cookie (`op_browser_state`, bound to `sid` and non-`HttpOnly` so JavaScript can hash it via `document.cookie`) and responding to RP `postMessage` polls with `"unchanged"`, `"changed"`, or `"error"`.
+
+Modern browser privacy controls constrain this flow:
+
+- **Third-party cookie blocking & storage partitioning** (Safari ITP, Firefox ETP, Chrome third-party cookie restrictions) can prevent the OP iframe from reading `op_browser_state` when the RP and OP are on different eTLD+1 sites, causing false `"changed"` signals.
+- **`SameSite=None; Secure`** is required for cross-site cookies over HTTPS; local HTTP development falls back to `SameSite=Lax`.
+- **Iframe embedding**: `/check_session_iframe` intentionally omits `X-Frame-Options`; deployers using `Content-Security-Policy: frame-ancestors` should allowlist trusted RP origins.
+- For reliable cross-site logout in modern browsers, pair with RP-Initiated Logout and Back-Channel Logout or short-lived tokens.
 
 ### Additional controls already in place
 

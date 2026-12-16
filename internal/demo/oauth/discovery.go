@@ -26,6 +26,7 @@ type Metadata struct {
 	PushedAuthorizationRequestEndpoint string   `json:"pushed_authorization_request_endpoint"`
 	RegistrationEndpoint               string   `json:"registration_endpoint"`
 	EndSessionEndpoint                 string   `json:"end_session_endpoint"`
+	CheckSessionIframe                 string   `json:"check_session_iframe"`
 	UserInfoEndpoint                   string   `json:"userinfo_endpoint"`
 	GrantTypesSupported                []string `json:"grant_types_supported"`
 	ScopesSupported                    []string `json:"scopes_supported"`

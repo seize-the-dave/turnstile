@@ -40,6 +40,7 @@ Keep this table accurate. **Panel** = tab in the playground UI; **API** = demo p
 | Revocation (RFC 7009) | Introspect & revoke | `POST /api/token/revoke` |
 | UserInfo | UserInfo & logout | `POST /api/userinfo` |
 | RP-initiated logout | UserInfo & logout | `GET /api/logout-url` |
+| OIDC Session Management 1.0 | Discovery & callback | `check_session_iframe` in discovery; `session_state` on OIDC authorize |
 | Introspection JSON/JWT | Introspect & revoke | `POST /api/introspect` |
 | Device flow (RFC 8628) | Device flow | AS `/device`; `tv-device` client |
 | CIBA poll | CIBA | AS `/ciba`; `ciba-client` |
