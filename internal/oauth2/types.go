@@ -150,6 +150,13 @@ type Client struct {
 	// FrontChannelLogoutSessionRequired requires iss and sid query parameters on
 	// front-channel logout requests (OpenID Connect Front-Channel Logout 1.0 section 2).
 	FrontChannelLogoutSessionRequired bool
+	// BackChannelLogoutURI is the RP server-to-server logout endpoint URL
+	// (OpenID Connect Back-Channel Logout 1.0 section 2.2,
+	// https://openid.net/specs/openid-connect-backchannel-1_0.html#BCRegistration).
+	BackChannelLogoutURI string
+	// BackChannelLogoutSessionRequired requires a sid claim in Back-Channel
+	// Logout Tokens sent to this RP (OpenID Connect Back-Channel Logout 1.0 section 2.2).
+	BackChannelLogoutSessionRequired bool
 	// GrantTypes lists the grant types the client is authorized to use
 	// (RFC 7591 section 2, https://www.rfc-editor.org/rfc/rfc7591#section-2).
 	GrantTypes []GrantType
@@ -513,6 +520,9 @@ type LogoutResult struct {
 	// FrontChannelLogoutURLs are RP iframe logout URLs to render on the logout
 	// page (OpenID Connect Front-Channel Logout 1.0 section 2).
 	FrontChannelLogoutURLs []string
+	// BackChannelLogoutResults records the delivery outcome for each RP with a
+	// registered backchannel_logout_uri (OpenID Connect Back-Channel Logout 1.0).
+	BackChannelLogoutResults []BackChannelLogoutDelivery
 }
 
 // IntrospectRequest holds token introspection endpoint parameters

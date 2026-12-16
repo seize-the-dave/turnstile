@@ -54,6 +54,8 @@ type ClientEntry struct {
 	PostLogoutRedirectURIs            []string `json:"post_logout_redirect_uris,omitempty"`
 	FrontChannelLogoutURI             string   `json:"frontchannel_logout_uri,omitempty"`
 	FrontChannelLogoutSessionRequired bool     `json:"frontchannel_logout_session_required,omitempty"`
+	BackChannelLogoutURI              string   `json:"backchannel_logout_uri,omitempty"`
+	BackChannelLogoutSessionRequired  bool     `json:"backchannel_logout_session_required,omitempty"`
 	GrantTypes                        []string `json:"grant_types"`
 	Scopes                            []string `json:"scopes"`
 	ScopesString                      string   `json:"scopes_string,omitempty"` // alternative: space-delimited
@@ -159,6 +161,12 @@ func (e *ClientEntry) toClient() (*oauth2.Client, error) {
 			return nil, fmt.Errorf("frontchannel_logout_uri: %w", err)
 		}
 	}
+	backChannelURI := strings.TrimSpace(e.BackChannelLogoutURI)
+	if backChannelURI != "" {
+		if err := oauth2.ValidateBackChannelLogoutURI(backChannelURI); err != nil {
+			return nil, fmt.Errorf("backchannel_logout_uri: %w", err)
+		}
+	}
 	authMethod := strings.TrimSpace(e.TokenEndpointAuthMethod)
 	mtlsAuth := authMethod == oauth2.ClientAuthTLSClientAuth || authMethod == oauth2.ClientAuthSelfSignedTLSClientAuth
 	var secretHash []byte
@@ -195,6 +203,8 @@ func (e *ClientEntry) toClient() (*oauth2.Client, error) {
 		PostLogoutRedirectURIs:            append([]string(nil), e.PostLogoutRedirectURIs...),
 		FrontChannelLogoutURI:             frontChannelURI,
 		FrontChannelLogoutSessionRequired: e.FrontChannelLogoutSessionRequired,
+		BackChannelLogoutURI:              backChannelURI,
+		BackChannelLogoutSessionRequired:  e.BackChannelLogoutSessionRequired,
 		GrantTypes:                        grants,
 		Scopes:                            scope,
 		AccessTokenFormat:                 format,

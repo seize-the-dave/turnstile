@@ -27,6 +27,10 @@ type Metadata struct {
 	RegistrationEndpoint               string   `json:"registration_endpoint"`
 	EndSessionEndpoint                 string   `json:"end_session_endpoint"`
 	CheckSessionIframe                 string   `json:"check_session_iframe"`
+	FrontChannelLogoutSupported        bool     `json:"frontchannel_logout_supported"`
+	FrontChannelLogoutSessionSupported bool     `json:"frontchannel_logout_session_supported"`
+	BackChannelLogoutSupported         bool     `json:"backchannel_logout_supported"`
+	BackChannelLogoutSessionSupported  bool     `json:"backchannel_logout_session_supported"`
 	UserInfoEndpoint                   string   `json:"userinfo_endpoint"`
 	GrantTypesSupported                []string `json:"grant_types_supported"`
 	ScopesSupported                    []string `json:"scopes_supported"`

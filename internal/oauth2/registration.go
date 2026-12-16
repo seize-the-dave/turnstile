@@ -61,6 +61,10 @@ type RegistrationRequest struct {
 	FrontChannelLogoutURI string `json:"frontchannel_logout_uri,omitempty"`
 	// FrontChannelLogoutSessionRequired requests iss and sid on front-channel logout.
 	FrontChannelLogoutSessionRequired *bool `json:"frontchannel_logout_session_required,omitempty"`
+	// BackChannelLogoutURI is an OIDC Back-Channel Logout 1.0 client metadata extension.
+	BackChannelLogoutURI string `json:"backchannel_logout_uri,omitempty"`
+	// BackChannelLogoutSessionRequired requests sid in back-channel logout tokens.
+	BackChannelLogoutSessionRequired *bool `json:"backchannel_logout_session_required,omitempty"`
 }
 
 // RegistrationUpdateRequest is the JSON request body for updating a dynamically
@@ -109,6 +113,8 @@ type RegistrationResponse struct {
 	PostLogoutRedirectURIs            []string `json:"post_logout_redirect_uris,omitempty"`
 	FrontChannelLogoutURI             string   `json:"frontchannel_logout_uri,omitempty"`
 	FrontChannelLogoutSessionRequired bool     `json:"frontchannel_logout_session_required,omitempty"`
+	BackChannelLogoutURI              string   `json:"backchannel_logout_uri,omitempty"`
+	BackChannelLogoutSessionRequired  bool     `json:"backchannel_logout_session_required,omitempty"`
 }
 
 // RegistrationPolicy controls access to the RFC 7591 dynamic client

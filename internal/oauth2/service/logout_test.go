@@ -213,6 +213,99 @@ func TestRPInitiatedLogoutWithoutHintNoRedirect(t *testing.T) {
 	}
 }
 
+type recordingBackChannelSender struct {
+	sent map[string]string
+	fail map[string]error
+}
+
+func (r *recordingBackChannelSender) SendLogoutToken(_ context.Context, uri, logoutToken string) error {
+	if err := r.fail[uri]; err != nil {
+		return err
+	}
+	r.sent[uri] = logoutToken
+	return nil
+}
+
+func TestBackChannelLogoutDelivery(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	ks := testLogoutKeySet(t)
+	clients := memory.NewClientStore()
+	clients.Register(&oauth2.Client{
+		ID:                               "rp-a",
+		Type:                             oauth2.ClientConfidential,
+		RedirectURIs:                     []string{"https://rpa.example/cb"},
+		BackChannelLogoutURI:             "https://rpa.example/backchannel-logout",
+		BackChannelLogoutSessionRequired: true,
+		GrantTypes:                       []oauth2.GrantType{oauth2.GrantAuthorizationCode},
+		Scopes:                           oauth2.ParseScope("openid"),
+	})
+	clients.Register(&oauth2.Client{
+		ID:                   "rp-b",
+		Type:                 oauth2.ClientConfidential,
+		RedirectURIs:         []string{"https://rpb.example/cb"},
+		BackChannelLogoutURI: "https://rpb.example/backchannel-logout",
+		GrantTypes:           []oauth2.GrantType{oauth2.GrantAuthorizationCode},
+		Scopes:               oauth2.ParseScope("openid"),
+	})
+
+	sessions := memory.NewSessionStore()
+	now := time.Now().UTC()
+	sid, err := sessions.EnsureSession(ctx, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sessions.BindClient(ctx, sid, "rp-a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := sessions.BindClient(ctx, sid, "rp-b"); err != nil {
+		t.Fatal(err)
+	}
+
+	hint, err := oauth2.KeySetIDTokenSigner{Keys: ks}.SignIDToken(oauth2.BuildIDTokenClaims(
+		"https://as.example", "rp-a", "alice", "", now, now, now.Add(time.Hour), nil, "", sid,
+	))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	sender := &recordingBackChannelSender{
+		sent: make(map[string]string),
+		fail: map[string]error{},
+	}
+	logoutSvc := &service.LogoutService{
+		Clients:           clients,
+		Tokens:            memory.NewTokenStore(),
+		Sessions:          sessions,
+		Keys:              ks,
+		Issuer:            "https://as.example",
+		BackChannelSender: sender,
+	}
+
+	res, err := logoutSvc.Logout(ctx, oauth2.LogoutRequest{IDTokenHint: hint})
+	if err != nil {
+		t.Fatalf("Logout: %v", err)
+	}
+	if len(res.BackChannelLogoutResults) != 2 {
+		t.Fatalf("deliveries = %d, want 2", len(res.BackChannelLogoutResults))
+	}
+	for _, d := range res.BackChannelLogoutResults {
+		if !d.Delivered {
+			t.Fatalf("expected delivery for %s to succeed, got error %q", d.ClientID, d.Error)
+		}
+		tok, err := oauth2.VerifyLogoutToken(sender.sent[d.URI], ks, "https://as.example", d.ClientID, time.Now().UTC())
+		if err != nil {
+			t.Fatalf("VerifyLogoutToken(%s): %v", d.ClientID, err)
+		}
+		if tok.Claims.Subject != "alice" {
+			t.Fatalf("sub = %q, want alice", tok.Claims.Subject)
+		}
+		if got := oauth2.SessionIDFromClaims(tok.Claims); got != sid {
+			t.Fatalf("sid = %q, want %q", got, sid)
+		}
+	}
+}
+
 func testLogoutKeySet(t *testing.T) *jwa.KeySet {
 	t.Helper()
 	priv, err := rsa.GenerateKey(rand.Reader, 2048)

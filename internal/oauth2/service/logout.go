@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/url"
 	"strings"
+	"time"
 
 	"go-auth/internal/jwa"
 	"go-auth/internal/oauth2"
@@ -13,9 +14,11 @@ import (
 )
 
 // LogoutService implements OpenID Connect RP-Initiated Logout 1.0
-// (https://openid.net/specs/openid-connect-rpinitiated-1_0.html) and computes
-// iframe notification targets for OpenID Connect Front-Channel Logout 1.0
-// (https://openid.net/specs/openid-connect-frontchannel-1_0.html).
+// (https://openid.net/specs/openid-connect-rpinitiated-1_0.html),
+// OpenID Connect Front-Channel Logout 1.0
+// (https://openid.net/specs/openid-connect-frontchannel-1_0.html), and
+// OpenID Connect Back-Channel Logout 1.0
+// (https://openid.net/specs/openid-connect-backchannel-1_0.html).
 //
 // Invariants:
 //   - Clients, Tokens, and Keys must be non-nil when validating id_token_hint
@@ -25,17 +28,28 @@ import (
 // Concurrency: LogoutService is safe for concurrent use by multiple goroutines,
 // provided the injected stores and KeySet are concurrency-safe.
 type LogoutService struct {
-	// Clients resolves registered post_logout_redirect_uris and frontchannel_logout_uri.
+	// Clients resolves registered post_logout_redirect_uris, frontchannel_logout_uri,
+	// and backchannel_logout_uri.
 	Clients oauth2.ClientStore
 	// Tokens revokes outstanding access and refresh tokens for the logged-out subject.
 	Tokens oauth2.TokenStore
-	// Sessions tracks OP sessions (sid) and bound clients for Front-Channel Logout.
+	// Sessions tracks OP sessions (sid) and bound clients for Front-Channel and
+	// Back-Channel Logout.
 	Sessions oauth2.SessionStore
-	// Keys verifies the signature of id_token_hint JWTs.
+	// Keys verifies id_token_hint JWTs and signs Back-Channel Logout Tokens.
 	Keys *jwa.KeySet
-	// Issuer is the canonical OP issuer identifier validated against id_token_hint
-	// and included in Front-Channel Logout iframe URLs.
+	// Issuer is the canonical OP issuer identifier validated against id_token_hint,
+	// included in Front-Channel Logout iframe URLs, and set as "iss" in Logout Tokens.
 	Issuer string
+	// BackChannelSender delivers signed Logout Tokens to RP backchannel_logout_uri
+	// endpoints. Defaults to &oauth2.HTTPBackChannelLogoutSender{} when nil.
+	BackChannelSender oauth2.BackChannelLogoutSender
+	// Clock supplies the current time for Logout Token iat/exp claims.
+	// Defaults to time.Now when nil.
+	Clock oauth2.Clock
+	// LogoutTokenTTL is the lifetime of issued Logout Tokens.
+	// Defaults to oauth2.DefaultLogoutTokenTTL when <= 0.
+	LogoutTokenTTL time.Duration
 	// Instrument optionally attaches OpenTelemetry tracing.
 	Instrument *telemetry.Instrumentation
 }
@@ -119,7 +133,12 @@ func (s *LogoutService) Logout(ctx context.Context, req oauth2.LogoutRequest) (*
 		}
 	}
 
-	frontChannelURLs, err := s.frontChannelLogoutURLs(ctx, sessionID, clientID)
+	clientIDs, err := s.sessionClients(ctx, sessionID, clientID)
+	if err != nil {
+		recordSpanError(span, err)
+		return nil, err
+	}
+	frontChannelURLs, err := s.frontChannelLogoutURLs(ctx, clientIDs, sessionID)
 	if err != nil {
 		recordSpanError(span, err)
 		return nil, err
@@ -142,11 +161,14 @@ func (s *LogoutService) Logout(ctx context.Context, req oauth2.LogoutRequest) (*
 		}
 	}
 
+	backChannelResults := s.notifyBackChannelLogout(ctx, clientIDs, subject, sessionID)
+
 	result := &oauth2.LogoutResult{
-		Subject:                subject,
-		ClientID:               clientID,
-		SessionID:              sessionID,
-		FrontChannelLogoutURLs: frontChannelURLs,
+		Subject:                  subject,
+		ClientID:                 clientID,
+		SessionID:                sessionID,
+		FrontChannelLogoutURLs:   frontChannelURLs,
+		BackChannelLogoutResults: backChannelResults,
 	}
 	if postLogout != "" {
 		loc, err := buildLogoutRedirect(postLogout, state)
@@ -161,7 +183,7 @@ func (s *LogoutService) Logout(ctx context.Context, req oauth2.LogoutRequest) (*
 	return result, nil
 }
 
-func (s *LogoutService) frontChannelLogoutURLs(ctx context.Context, sessionID, initiatingClientID string) ([]string, error) {
+func (s *LogoutService) sessionClients(ctx context.Context, sessionID, initiatingClientID string) ([]string, error) {
 	if s.Clients == nil || s.Issuer == "" {
 		return nil, nil
 	}
@@ -185,6 +207,10 @@ func (s *LogoutService) frontChannelLogoutURLs(ctx context.Context, sessionID, i
 			clientIDs = append(clientIDs, initiatingClientID)
 		}
 	}
+	return clientIDs, nil
+}
+
+func (s *LogoutService) frontChannelLogoutURLs(ctx context.Context, clientIDs []string, sessionID string) ([]string, error) {
 	if len(clientIDs) == 0 {
 		return nil, nil
 	}
@@ -211,6 +237,72 @@ func (s *LogoutService) frontChannelLogoutURLs(ctx context.Context, sessionID, i
 		urls = append(urls, u)
 	}
 	return urls, nil
+}
+
+func (s *LogoutService) notifyBackChannelLogout(ctx context.Context, clientIDs []string, subject, sessionID string) []oauth2.BackChannelLogoutDelivery {
+	if len(clientIDs) == 0 || s.Clients == nil || s.Keys == nil || s.Issuer == "" {
+		return nil
+	}
+	sender := s.BackChannelSender
+	if sender == nil {
+		sender = &oauth2.HTTPBackChannelLogoutSender{}
+	}
+	now := time.Now().UTC()
+	if s.Clock != nil {
+		now = s.Clock.Now().UTC()
+	}
+	ttl := s.LogoutTokenTTL
+	if ttl <= 0 {
+		ttl = oauth2.DefaultLogoutTokenTTL
+	}
+
+	var results []oauth2.BackChannelLogoutDelivery
+	for _, id := range clientIDs {
+		client, err := s.Clients.GetClient(ctx, id)
+		if err != nil || client == nil || strings.TrimSpace(client.BackChannelLogoutURI) == "" {
+			continue
+		}
+		delivery := oauth2.BackChannelLogoutDelivery{
+			ClientID: client.ID,
+			URI:      client.BackChannelLogoutURI,
+		}
+		if client.BackChannelLogoutSessionRequired && sessionID == "" {
+			delivery.Error = "backchannel_logout_session_required but sid is unavailable"
+			results = append(results, delivery)
+			continue
+		}
+		if subject == "" && sessionID == "" {
+			delivery.Error = "logout token requires at least one of sub or sid"
+			results = append(results, delivery)
+			continue
+		}
+		jti, err := oauth2.SecureRandomString(128)
+		if err != nil {
+			delivery.Error = "failed to generate jti"
+			results = append(results, delivery)
+			continue
+		}
+		claims, err := oauth2.BuildLogoutTokenClaims(s.Issuer, client.ID, subject, sessionID, jti, now, now.Add(ttl))
+		if err != nil {
+			delivery.Error = err.Error()
+			results = append(results, delivery)
+			continue
+		}
+		compact, err := oauth2.SignLogoutToken(s.Keys, claims)
+		if err != nil {
+			delivery.Error = err.Error()
+			results = append(results, delivery)
+			continue
+		}
+		if err := sender.SendLogoutToken(ctx, client.BackChannelLogoutURI, compact); err != nil {
+			delivery.Error = err.Error()
+			results = append(results, delivery)
+			continue
+		}
+		delivery.Delivered = true
+		results = append(results, delivery)
+	}
+	return results
 }
 
 func buildLogoutRedirect(redirectURI, state string) (string, error) {
