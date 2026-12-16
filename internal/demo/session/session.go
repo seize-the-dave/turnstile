@@ -28,6 +28,7 @@ type Data struct {
 	AccessToken        string
 	RefreshToken       string
 	IDToken            string
+	SessionState       string
 	TokenType          string
 	ExpiresIn          int64
 	Scope              string

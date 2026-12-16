@@ -328,8 +328,23 @@ func (s *AuthorizeService) Authorize(ctx context.Context, req oauth2.AuthorizeRe
 		return nil, oauth2.NewError(oauth2.ErrServerError, "failed to persist code")
 	}
 
+	var sessionState string
+	if sessionID != "" {
+		var errSS error
+		sessionState, errSS = oauth2.NewSessionState(client.ID, req.RedirectURI, sessionID)
+		if errSS != nil {
+			recordSpanError(span, errSS)
+			return nil, oauth2.NewError(oauth2.ErrServerError, "failed to compute session_state")
+		}
+	}
+
 	span.SetStatus(codes.Ok, "")
-	return &oauth2.AuthorizeResult{Code: code, State: req.State}, nil
+	return &oauth2.AuthorizeResult{
+		Code:         code,
+		State:        req.State,
+		SessionState: sessionState,
+		SessionID:    sessionID,
+	}, nil
 }
 
 // expandRequestObject verifies an RFC 9101 JAR signed request JWT against the

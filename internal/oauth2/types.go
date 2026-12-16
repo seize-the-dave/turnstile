@@ -447,6 +447,13 @@ type AuthorizeResult struct {
 	Code string
 	// State is the client's state parameter echoed unchanged.
 	State string
+	// SessionState is the OpenID Connect Session Management 1.0 section 3
+	// session_state parameter returned on OIDC authorization responses
+	// (https://openid.net/specs/openid-connect-session-1_0.html#CreatingUpdatingSessions).
+	SessionState string
+	// SessionID is the OP session identifier ("sid") bound to this authorization
+	// so the HTTP transport can set the op_browser_state cookie for the OP iframe.
+	SessionID string
 }
 
 // TokenTypeHint advises the revocation or introspection endpoint which token

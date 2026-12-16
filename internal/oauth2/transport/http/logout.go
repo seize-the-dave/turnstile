@@ -43,6 +43,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, oe.Error(), oe.HTTPStatus())
 		return
 	}
+	clearOPBrowserStateCookie(w, r, inst.Issuer)
 	if len(result.FrontChannelLogoutURLs) > 0 {
 		writeFrontChannelLogoutPage(w, result.FrontChannelLogoutURLs, result.RedirectURI)
 		return
