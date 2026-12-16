@@ -37,6 +37,8 @@ type TokenService struct {
 	Assertions *oauth2.AssertionRegistry
 	// IDTokens signs OpenID Connect ID Tokens when scope includes openid.
 	IDTokens oauth2.IDTokenSigner
+	// Sessions binds OP session IDs for OIDC Front-Channel Logout (optional).
+	Sessions oauth2.SessionStore
 }
 
 // Token processes a token request and returns tokens or a protocol error.
@@ -167,7 +169,7 @@ func (s *TokenService) issueIDToken(client *oauth2.Client, codeRec *oauth2.Autho
 	if ttl <= 0 {
 		ttl = s.Config.AccessTokenTTL
 	}
-	claims := oauth2.BuildIDTokenClaims(s.Issuer, client.ID, sub, codeRec.Nonce, codeRec.AuthTime, now, now.Add(ttl), codeRec.AMR, codeRec.ACR)
+	claims := oauth2.BuildIDTokenClaims(s.Issuer, client.ID, sub, codeRec.Nonce, codeRec.AuthTime, now, now.Add(ttl), codeRec.AMR, codeRec.ACR, codeRec.SessionID)
 	compact, err := s.IDTokens.SignIDToken(claims)
 	if err != nil {
 		return "", oauth2.NewError(oauth2.ErrServerError, "failed to sign ID Token")
@@ -664,14 +666,27 @@ func (s *TokenService) cibaGrant(ctx context.Context, span telemetry.Span, req o
 		return nil, err
 	}
 	if rec.Scope.Contains(oauth2.ScopeOpenID) {
-		idToken, errID := s.issueIDToken(client, &oauth2.AuthorizationCode{
+		codeRec := &oauth2.AuthorizationCode{
 			ResourceOwner: rec.ResourceOwner,
 			Nonce:         rec.Nonce,
 			AuthTime:      rec.AuthTime,
 			AMR:           rec.AMR,
 			ACR:           rec.ACR,
 			Scope:         rec.Scope,
-		})
+		}
+		if s.Sessions != nil {
+			sid, errSess := s.Sessions.EnsureSession(ctx, rec.ResourceOwner)
+			if errSess != nil {
+				recordSpanError(span, errSess)
+				return nil, oauth2.NewError(oauth2.ErrServerError, "failed to create session")
+			}
+			if err := s.Sessions.BindClient(ctx, sid, client.ID); err != nil {
+				recordSpanError(span, err)
+				return nil, oauth2.NewError(oauth2.ErrServerError, "failed to bind session client")
+			}
+			codeRec.SessionID = sid
+		}
+		idToken, errID := s.issueIDToken(client, codeRec)
 		if errID != nil {
 			recordSpanError(span, errID)
 			return nil, errID

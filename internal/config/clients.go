@@ -23,8 +23,10 @@ type ClientEntry struct {
 	Type                            string   `json:"type"`
 	ApplicationType                 string   `json:"application_type,omitempty"` // native | web (RFC 8252 / RFC 10017)
 	RedirectURIs                    []string `json:"redirect_uris"`
-	PostLogoutRedirectURIs          []string `json:"post_logout_redirect_uris,omitempty"`
-	GrantTypes                      []string `json:"grant_types"`
+	PostLogoutRedirectURIs            []string `json:"post_logout_redirect_uris,omitempty"`
+	FrontChannelLogoutURI             string   `json:"frontchannel_logout_uri,omitempty"`
+	FrontChannelLogoutSessionRequired bool     `json:"frontchannel_logout_session_required,omitempty"`
+	GrantTypes                        []string `json:"grant_types"`
 	Scopes                          []string `json:"scopes"`
 	ScopesString                    string   `json:"scopes_string,omitempty"` // alternative: space-delimited
 	AccessTokenFormat               string   `json:"access_token_format,omitempty"`
@@ -118,6 +120,12 @@ func (e *ClientEntry) toClient() (*oauth2.Client, error) {
 			return nil, fmt.Errorf("post_logout_redirect_uris[%d]: %w", i, err)
 		}
 	}
+	frontChannelURI := strings.TrimSpace(e.FrontChannelLogoutURI)
+	if frontChannelURI != "" {
+		if err := oauth2.ValidateFrontChannelLogoutURI(frontChannelURI, e.RedirectURIs, ctype); err != nil {
+			return nil, fmt.Errorf("frontchannel_logout_uri: %w", err)
+		}
+	}
 	authMethod := strings.TrimSpace(e.TokenEndpointAuthMethod)
 	mtlsAuth := authMethod == oauth2.ClientAuthTLSClientAuth || authMethod == oauth2.ClientAuthSelfSignedTLSClientAuth
 	var secretHash []byte
@@ -150,9 +158,11 @@ func (e *ClientEntry) toClient() (*oauth2.Client, error) {
 		SecretHash:                      secretHash,
 		Type:                            ctype,
 		ApplicationType:                 appType,
-		RedirectURIs:                    append([]string(nil), e.RedirectURIs...),
-		PostLogoutRedirectURIs:          append([]string(nil), e.PostLogoutRedirectURIs...),
-		GrantTypes:                      grants,
+		RedirectURIs:                          append([]string(nil), e.RedirectURIs...),
+		PostLogoutRedirectURIs:                append([]string(nil), e.PostLogoutRedirectURIs...),
+		FrontChannelLogoutURI:                 frontChannelURI,
+		FrontChannelLogoutSessionRequired:     e.FrontChannelLogoutSessionRequired,
+		GrantTypes:                            grants,
 		Scopes:                          scope,
 		AccessTokenFormat:               format,
 		AccessTokenAudiences:            append([]string(nil), e.AccessTokenAudiences...),

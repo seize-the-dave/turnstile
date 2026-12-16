@@ -29,6 +29,10 @@ type RegistrationRequest struct {
 	ApplicationType string `json:"application_type,omitempty"`
 	// PostLogoutRedirectURIs is an OIDC RP-Initiated Logout client metadata extension.
 	PostLogoutRedirectURIs []string `json:"post_logout_redirect_uris,omitempty"`
+	// FrontChannelLogoutURI is an OIDC Front-Channel Logout client metadata extension.
+	FrontChannelLogoutURI string `json:"frontchannel_logout_uri,omitempty"`
+	// FrontChannelLogoutSessionRequired requests iss+sid on front-channel logout.
+	FrontChannelLogoutSessionRequired *bool `json:"frontchannel_logout_session_required,omitempty"`
 }
 
 // RegistrationUpdateRequest is the JSON body for PUT /register/{client_id} (RFC 7592 §2.2).
@@ -60,8 +64,10 @@ type RegistrationResponse struct {
 	JWKSURI                 string   `json:"jwks_uri,omitempty"`
 	SoftwareID              string   `json:"software_id,omitempty"`
 	SoftwareVersion         string   `json:"software_version,omitempty"`
-	ApplicationType         string   `json:"application_type,omitempty"`
-	PostLogoutRedirectURIs  []string `json:"post_logout_redirect_uris,omitempty"`
+	ApplicationType                       string   `json:"application_type,omitempty"`
+	PostLogoutRedirectURIs                []string `json:"post_logout_redirect_uris,omitempty"`
+	FrontChannelLogoutURI                 string   `json:"frontchannel_logout_uri,omitempty"`
+	FrontChannelLogoutSessionRequired     bool     `json:"frontchannel_logout_session_required,omitempty"`
 }
 
 // RegistrationPolicy controls access to the dynamic registration endpoint.

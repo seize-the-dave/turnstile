@@ -65,6 +65,7 @@ func NewInstance(opts BuildOptions) (*Instance, error) {
 	cibaStore := memory.NewCIBAStore()
 	tokenStore := memory.NewTokenStore()
 	parStore := memory.NewPARStore()
+	sessionStore := memory.NewSessionStore()
 	gen := oauth2.DefaultTokenGenerator{}
 	clock := oauth2.RealClock{}
 
@@ -72,6 +73,7 @@ func NewInstance(opts BuildOptions) (*Instance, error) {
 		Clients:    opts.ClientStore,
 		Codes:      codeStore,
 		PAR:        parStore,
+		Sessions:   sessionStore,
 		Tokens:     gen,
 		Auth:       opts.Auth,
 		Clock:      clock,
@@ -110,6 +112,7 @@ func NewInstance(opts BuildOptions) (*Instance, error) {
 		},
 		Assertions: assertions,
 		IDTokens:   oauth2.KeySetIDTokenSigner{Keys: opts.Keys},
+		Sessions:   sessionStore,
 	}
 	deviceSvc := &service.DeviceService{
 		Clients:    opts.ClientStore,
@@ -143,6 +146,7 @@ func NewInstance(opts BuildOptions) (*Instance, error) {
 	logoutSvc := &service.LogoutService{
 		Clients:    opts.ClientStore,
 		Tokens:     tokenStore,
+		Sessions:   sessionStore,
 		Keys:       opts.Keys,
 		Issuer:     opts.Issuer,
 		Instrument: opts.Instrument,

@@ -263,6 +263,16 @@ func buildRegisteredClient(req oauth2.RegistrationRequest, existingID string, is
 			return nil, "", oauth2.NewError(oauth2.ErrInvalidClientMetadata, "post_logout_redirect_uris: "+err.Error())
 		}
 	}
+	frontChannelURI := strings.TrimSpace(req.FrontChannelLogoutURI)
+	if frontChannelURI != "" {
+		if err := oauth2.ValidateFrontChannelLogoutURI(frontChannelURI, redirects, ctype); err != nil {
+			return nil, "", oauth2.NewError(oauth2.ErrInvalidClientMetadata, err.Error())
+		}
+	}
+	frontChannelSessionRequired := false
+	if req.FrontChannelLogoutSessionRequired != nil {
+		frontChannelSessionRequired = *req.FrontChannelLogoutSessionRequired
+	}
 
 	scope := oauth2.ParseScope(req.Scope)
 	if len(scope) == 0 {
@@ -292,11 +302,13 @@ func buildRegisteredClient(req oauth2.RegistrationRequest, existingID string, is
 		SecretHash:             secretHash,
 		Type:                   ctype,
 		ApplicationType:        appType,
-		RedirectURIs:           redirects,
-		PostLogoutRedirectURIs: postLogout,
-		GrantTypes:             grants,
-		Scopes:                 scope,
-		TokenEndpointAuthMethod: authMethod,
+		RedirectURIs:                          redirects,
+		PostLogoutRedirectURIs:                postLogout,
+		FrontChannelLogoutURI:                 frontChannelURI,
+		FrontChannelLogoutSessionRequired:     frontChannelSessionRequired,
+		GrantTypes:                            grants,
+		Scopes:                                scope,
+		TokenEndpointAuthMethod:               authMethod,
 		ClientIDIssuedAt:        issuedAt,
 		ClientName:              strings.TrimSpace(req.ClientName),
 		ClientURI:               strings.TrimSpace(req.ClientURI),
@@ -318,20 +330,22 @@ func registrationResponseFromClient(client *oauth2.Client, plainSecret, regToken
 		RegistrationAccessToken: regToken,
 		RegistrationClientURI:   registrationClientURI(issuer, client.ID),
 		RedirectURIs:            append([]string(nil), client.RedirectURIs...),
-		PostLogoutRedirectURIs:  append([]string(nil), client.PostLogoutRedirectURIs...),
-		TokenEndpointAuthMethod: effectiveAuthMethod(client),
-		GrantTypes:              grantTypesToStrings(client.GrantTypes),
-		ResponseTypes:           responseTypesForGrants(client.GrantTypes),
-		ClientName:              client.ClientName,
-		ClientURI:               client.ClientURI,
-		LogoURI:                 client.LogoURI,
-		Scope:                   client.Scopes.String(),
-		Contacts:                append([]string(nil), client.Contacts...),
-		TosURI:                  client.TosURI,
-		PolicyURI:               client.PolicyURI,
-		JWKSURI:                 client.JWKSURI,
-		SoftwareID:              client.SoftwareID,
-		SoftwareVersion:         client.SoftwareVersion,
+		PostLogoutRedirectURIs:            append([]string(nil), client.PostLogoutRedirectURIs...),
+		FrontChannelLogoutURI:             client.FrontChannelLogoutURI,
+		FrontChannelLogoutSessionRequired: client.FrontChannelLogoutSessionRequired,
+		TokenEndpointAuthMethod:           effectiveAuthMethod(client),
+		GrantTypes:                        grantTypesToStrings(client.GrantTypes),
+		ResponseTypes:                     responseTypesForGrants(client.GrantTypes),
+		ClientName:                        client.ClientName,
+		ClientURI:                         client.ClientURI,
+		LogoURI:                           client.LogoURI,
+		Scope:                             client.Scopes.String(),
+		Contacts:                          append([]string(nil), client.Contacts...),
+		TosURI:                            client.TosURI,
+		PolicyURI:                         client.PolicyURI,
+		JWKSURI:                           client.JWKSURI,
+		SoftwareID:                        client.SoftwareID,
+		SoftwareVersion:                   client.SoftwareVersion,
 	}
 	if !client.ClientIDIssuedAt.IsZero() {
 		resp.ClientIDIssuedAt = client.ClientIDIssuedAt.Unix()

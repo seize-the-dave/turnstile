@@ -1,7 +1,9 @@
 package http
 
 import (
+	"fmt"
 	"net/http"
+	"strings"
 
 	"go-auth/internal/oauth2"
 )
@@ -32,6 +34,10 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, oe.Error(), oe.HTTPStatus())
 		return
 	}
+	if len(result.FrontChannelLogoutURLs) > 0 {
+		writeFrontChannelLogoutPage(w, result.FrontChannelLogoutURLs, result.RedirectURI)
+		return
+	}
 	if result.RedirectURI != "" {
 		http.Redirect(w, r, result.RedirectURI, http.StatusFound)
 		return
@@ -40,4 +46,25 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte("logged out"))
+}
+
+func writeFrontChannelLogoutPage(w http.ResponseWriter, urls []string, redirectURI string) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	var b strings.Builder
+	b.WriteString("<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Logged out</title>")
+	if redirectURI != "" {
+		fmt.Fprintf(&b, `<meta http-equiv="refresh" content="1;url=%s">`, htmlEscape(redirectURI))
+		fmt.Fprintf(&b, `<script>setTimeout(function(){location.replace(%q)},1000);</script>`, redirectURI)
+	}
+	b.WriteString("</head><body><p>Logged out</p>")
+	for _, u := range urls {
+		fmt.Fprintf(&b, `<iframe src="%s" style="display:none" title="frontchannel logout"></iframe>`, htmlEscape(u))
+	}
+	if redirectURI != "" {
+		fmt.Fprintf(&b, `<p><a href="%s">Continue</a></p>`, htmlEscape(redirectURI))
+	}
+	b.WriteString("</body></html>")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte(b.String()))
 }

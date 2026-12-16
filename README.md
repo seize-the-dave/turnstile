@@ -13,7 +13,7 @@ Use this when you need to deploy an AS/OP that clients and resource servers can 
 | Area | Support |
 |------|---------|
 | Grants | Authorization code, client credentials, refresh token, device code (RFC 8628), JWT/SAML bearer (RFC 7521–7523), token exchange (RFC 8693) |
-| OpenID Connect | ID Tokens, UserInfo, Discovery (`.well-known/openid-configuration`), RP-Initiated Logout, CIBA poll mode |
+| OpenID Connect | ID Tokens, UserInfo, Discovery (`.well-known/openid-configuration`), RP-Initiated / Front-Channel Logout, CIBA poll mode |
 | Discovery | RFC 8414 AS metadata, RFC 9728 protected resource metadata, JWKS (`/.well-known/jwks.json`) |
 | Tokens | Opaque or JWT access tokens (RFC 9068), refresh rotation, revocation (RFC 7009), introspection (RFC 7662 / JWT RFC 9701) |
 | Client / app profiles | Confidential & public clients, native apps (RFC 8252), PKCE (RFC 7636), PAR (RFC 9126), JAR (RFC 9101), dynamic registration + management (RFC 7591 / 7592) |
@@ -176,7 +176,7 @@ Keep secrets out of source control; the example file is for demos only.
 | `POST` | `/revoke` | Token revocation (RFC 7009) |
 | `POST` | `/introspect` | Token introspection (RFC 7662; JWT responses via `Accept: application/token-introspection+jwt`) |
 | `GET`/`POST` | `/userinfo` | OIDC UserInfo |
-| `GET`/`POST` | `/logout` | OIDC RP-Initiated Logout |
+| `GET`/`POST` | `/logout` | OIDC RP-Initiated Logout (front-channel iframes when registered) |
 | `POST` | `/device_authorization` | Device authorization (RFC 8628) |
 | `GET`/`POST` | `/device` | Device user verification |
 | `POST` | `/bc_authorize` | CIBA backchannel authentication |
@@ -197,7 +197,7 @@ Resource servers can validate Bearer tokens and emit RFC 6750 / step-up challeng
 1. Browser: `GET /authorize?response_type=code&client_id=demo-client&redirect_uri=http://localhost:9000/callback&scope=openid&state=…` (add PKCE for public clients; optional `nonce`).
 2. Exchange: `POST /token` with `grant_type=authorization_code`, `code`, `redirect_uri`, and client authentication.
 3. With `openid` in scope, the token response includes a signed `id_token`. Call `GET /userinfo` with `Authorization: Bearer <access_token>`.
-4. Logout: `GET /logout?id_token_hint=…&post_logout_redirect_uri=…&state=…` (URIs must be registered as `post_logout_redirect_uris`). The OP revokes tokens for the end-user and redirects when permitted.
+4. Logout: `GET /logout?id_token_hint=…&post_logout_redirect_uri=…&state=…` (URIs must be registered as `post_logout_redirect_uris`). The OP revokes tokens for the end-user, notifies RPs via front-channel iframes when `frontchannel_logout_uri` is registered, and redirects when permitted. Browser third-party cookie / iframe restrictions may limit front-channel reliability.
 
 ### Client credentials
 

@@ -183,6 +183,8 @@ func TestWellKnownOpenIDConfiguration(t *testing.T) {
 		"token_endpoint",
 		"userinfo_endpoint",
 		"end_session_endpoint",
+		"frontchannel_logout_supported",
+		"frontchannel_logout_session_supported",
 		"jwks_uri",
 		"response_types_supported",
 		"subject_types_supported",

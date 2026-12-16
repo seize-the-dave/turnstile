@@ -27,24 +27,28 @@ func TestRPInitiatedLogoutRevokesTokensAndRedirects(t *testing.T) {
 		Type:                   oauth2.ClientConfidential,
 		RedirectURIs:           []string{"https://app/cb"},
 		PostLogoutRedirectURIs: []string{"https://app/logged-out"},
+		FrontChannelLogoutURI:  "https://app/frontchannel-logout",
 		GrantTypes:             []oauth2.GrantType{oauth2.GrantAuthorizationCode, oauth2.GrantRefreshToken},
 		Scopes:                 oauth2.ParseScope("openid profile"),
 	})
 	codes := memory.NewCodeStore()
 	tokens := memory.NewTokenStore()
+	sessions := memory.NewSessionStore()
 	authSvc := &service.AuthorizeService{
-		Clients: clients,
-		Codes:   codes,
-		Tokens:  oauth2.DefaultTokenGenerator{},
-		Auth:    memory.FixedAuthenticator{Owner: "alice"},
-		Clock:   oauth2.RealClock{},
-		Config:  oauth2.DefaultConfig(),
-		Issuer:  "https://as.example",
+		Clients:  clients,
+		Codes:    codes,
+		Sessions: sessions,
+		Tokens:   oauth2.DefaultTokenGenerator{},
+		Auth:     memory.FixedAuthenticator{Owner: "alice"},
+		Clock:    oauth2.RealClock{},
+		Config:   oauth2.DefaultConfig(),
+		Issuer:   "https://as.example",
 	}
 	tokSvc := &service.TokenService{
 		Clients:   clients,
 		Codes:     codes,
 		Tokens:    tokens,
+		Sessions:  sessions,
 		Generator: oauth2.DefaultTokenGenerator{},
 		Clock:     oauth2.RealClock{},
 		Config:    oauth2.DefaultConfig(),
@@ -52,10 +56,11 @@ func TestRPInitiatedLogoutRevokesTokensAndRedirects(t *testing.T) {
 		IDTokens:  oauth2.KeySetIDTokenSigner{Keys: ks},
 	}
 	logoutSvc := &service.LogoutService{
-		Clients: clients,
-		Tokens:  tokens,
-		Keys:    ks,
-		Issuer:  "https://as.example",
+		Clients:  clients,
+		Tokens:   tokens,
+		Sessions: sessions,
+		Keys:     ks,
+		Issuer:   "https://as.example",
 	}
 
 	ar, err := authSvc.Authorize(ctx, oauth2.AuthorizeRequest{
@@ -102,6 +107,22 @@ func TestRPInitiatedLogoutRevokesTokensAndRedirects(t *testing.T) {
 	if u.Query().Get("state") != "bye" {
 		t.Fatalf("state=%q", u.Query().Get("state"))
 	}
+	if len(result.FrontChannelLogoutURLs) != 1 {
+		t.Fatalf("frontchannel urls=%v", result.FrontChannelLogoutURLs)
+	}
+	fc, err := url.Parse(result.FrontChannelLogoutURLs[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fc.Path != "/frontchannel-logout" {
+		t.Fatalf("path=%q", fc.Path)
+	}
+	if fc.Query().Get("iss") != "https://as.example" {
+		t.Fatalf("iss=%q", fc.Query().Get("iss"))
+	}
+	if fc.Query().Get("sid") == "" || fc.Query().Get("sid") != result.SessionID {
+		t.Fatalf("sid=%q result.sid=%q", fc.Query().Get("sid"), result.SessionID)
+	}
 
 	intro, err := tokens.IntrospectToken(ctx, resp.AccessToken, oauth2.TokenTypeHintAccessToken, time.Now())
 	if err != nil {
@@ -127,7 +148,7 @@ func TestRPInitiatedLogoutRejectsUnregisteredRedirect(t *testing.T) {
 	})
 	now := time.Now()
 	hint, err := oauth2.KeySetIDTokenSigner{Keys: ks}.SignIDToken(oauth2.BuildIDTokenClaims(
-		"https://as.example", "oidc-client", "alice", "", now, now, now.Add(time.Hour), nil, "",
+		"https://as.example", "oidc-client", "alice", "", now, now, now.Add(time.Hour), nil, "", "",
 	))
 	if err != nil {
 		t.Fatal(err)
@@ -157,7 +178,7 @@ func TestVerifyIDTokenHintAcceptsExpired(t *testing.T) {
 	now := time.Now()
 	expired := now.Add(-2 * time.Hour)
 	hint, err := oauth2.KeySetIDTokenSigner{Keys: ks}.SignIDToken(oauth2.BuildIDTokenClaims(
-		"https://as.example", "oidc-client", "alice", "", expired, expired, expired.Add(time.Hour), nil, "",
+		"https://as.example", "oidc-client", "alice", "", expired, expired, expired.Add(time.Hour), nil, "", "sess-1",
 	))
 	if err != nil {
 		t.Fatal(err)

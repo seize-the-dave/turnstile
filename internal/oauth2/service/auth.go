@@ -15,6 +15,7 @@ type AuthorizeService struct {
 	Clients    oauth2.ClientStore
 	Codes      oauth2.CodeStore
 	PAR        oauth2.PARStore
+	Sessions   oauth2.SessionStore
 	Tokens     oauth2.TokenGenerator
 	Auth       oauth2.ResourceOwnerAuthenticator
 	Clock      oauth2.Clock
@@ -178,6 +179,20 @@ func (s *AuthorizeService) Authorize(ctx context.Context, req oauth2.AuthorizeRe
 		return nil, oauth2.NewError(oauth2.ErrServerError, "failed to issue code")
 	}
 
+	var sessionID string
+	if s.Sessions != nil && scope.Contains(oauth2.ScopeOpenID) {
+		sid, errSess := s.Sessions.EnsureSession(ctx, authResult.Subject)
+		if errSess != nil {
+			recordSpanError(span, errSess)
+			return nil, oauth2.NewError(oauth2.ErrServerError, "failed to create session")
+		}
+		if err := s.Sessions.BindClient(ctx, sid, client.ID); err != nil {
+			recordSpanError(span, err)
+			return nil, oauth2.NewError(oauth2.ErrServerError, "failed to bind session client")
+		}
+		sessionID = sid
+	}
+
 	rec := &oauth2.AuthorizationCode{
 		Code:                 code,
 		ClientID:             client.ID,
@@ -193,6 +208,7 @@ func (s *AuthorizeService) Authorize(ctx context.Context, req oauth2.AuthorizeRe
 		ACR:                  acr,
 		MaxAgeSet:            req.MaxAgeSet,
 		AMR:                  amr,
+		SessionID:            sessionID,
 	}
 	if err := s.Codes.SaveCode(ctx, code, rec); err != nil {
 		recordSpanError(span, err)

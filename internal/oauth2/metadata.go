@@ -134,6 +134,8 @@ type OpenIDProviderMetadata struct {
 	TokenEndpoint                              string   `json:"token_endpoint"`
 	UserInfoEndpoint                           string   `json:"userinfo_endpoint"`
 	EndSessionEndpoint                         string   `json:"end_session_endpoint,omitempty"`
+	FrontChannelLogoutSupported                bool     `json:"frontchannel_logout_supported,omitempty"`
+	FrontChannelLogoutSessionSupported         bool     `json:"frontchannel_logout_session_supported,omitempty"`
 	JWKSURI                                    string   `json:"jwks_uri"`
 	RevocationEndpoint                         string   `json:"revocation_endpoint,omitempty"`
 	IntrospectionEndpoint                      string   `json:"introspection_endpoint,omitempty"`
@@ -180,6 +182,8 @@ func BuildOpenIDProviderMetadata(issuer string, idTokenAlgs []string) OpenIDProv
 		TokenEndpoint:                              as.TokenEndpoint,
 		UserInfoEndpoint:                           as.Issuer + "/userinfo",
 		EndSessionEndpoint:                         as.Issuer + "/logout",
+		FrontChannelLogoutSupported:                true,
+		FrontChannelLogoutSessionSupported:         true,
 		JWKSURI:                                    as.JWKSURI,
 		RevocationEndpoint:                         as.RevocationEndpoint,
 		IntrospectionEndpoint:                      as.IntrospectionEndpoint,
@@ -196,7 +200,7 @@ func BuildOpenIDProviderMetadata(issuer string, idTokenAlgs []string) OpenIDProv
 		SubjectTypesSupported:                      []string{"public"},
 		IDTokenSigningAlgValuesSupported:           append([]string(nil), idTokenAlgs...),
 		ScopesSupported:                            as.ScopesSupported,
-		ClaimsSupported:                            []string{"sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "amr", "acr"},
+		ClaimsSupported:                            []string{"sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "amr", "acr", "sid"},
 		ClaimTypesSupported:                        []string{"normal"},
 		TokenEndpointAuthMethodsSupported:          as.TokenEndpointAuthMethodsSupported,
 		TokenEndpointAuthSigningAlgValuesSupported: signingAlgs,
