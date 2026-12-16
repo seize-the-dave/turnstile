@@ -177,6 +177,8 @@ type OpenIDProviderMetadata struct {
 	CheckSessionIframe                                        string   `json:"check_session_iframe,omitempty"`
 	FrontChannelLogoutSupported                               bool     `json:"frontchannel_logout_supported,omitempty"`
 	FrontChannelLogoutSessionSupported                        bool     `json:"frontchannel_logout_session_supported,omitempty"`
+	BackChannelLogoutSupported                                bool     `json:"backchannel_logout_supported,omitempty"`
+	BackChannelLogoutSessionSupported                         bool     `json:"backchannel_logout_session_supported,omitempty"`
 	JWKSURI                                                   string   `json:"jwks_uri"`
 	RevocationEndpoint                                        string   `json:"revocation_endpoint,omitempty"`
 	IntrospectionEndpoint                                     string   `json:"introspection_endpoint,omitempty"`
@@ -228,6 +230,8 @@ func BuildOpenIDProviderMetadata(issuer string, idTokenAlgs []string) OpenIDProv
 		CheckSessionIframe:                     as.Issuer + "/check_session_iframe",
 		FrontChannelLogoutSupported:            true,
 		FrontChannelLogoutSessionSupported:     true,
+		BackChannelLogoutSupported:             true,
+		BackChannelLogoutSessionSupported:      true,
 		JWKSURI:                                as.JWKSURI,
 		RevocationEndpoint:                     as.RevocationEndpoint,
 		IntrospectionEndpoint:                  as.IntrospectionEndpoint,

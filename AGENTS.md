@@ -41,6 +41,7 @@ Keep this table accurate. **Panel** = tab in the playground UI; **API** = demo p
 | UserInfo | UserInfo & logout | `POST /api/userinfo` |
 | RP-initiated logout | UserInfo & logout | `GET /api/logout-url` |
 | OIDC Session Management 1.0 | Discovery & callback | `check_session_iframe` in discovery; `session_state` on OIDC authorize |
+| OIDC Back-Channel Logout 1.0 | Discovery & AS `/logout` | `backchannel_logout_supported` / `backchannel_logout_session_supported` in discovery; OP POSTs `logout+jwt` to registered `backchannel_logout_uri` |
 | Introspection JSON/JWT | Introspect & revoke | `POST /api/introspect` |
 | Device flow (RFC 8628) | Device flow | AS `/device`; `tv-device` client |
 | CIBA poll | CIBA | AS `/ciba`; `ciba-client` |

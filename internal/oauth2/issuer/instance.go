@@ -214,12 +214,14 @@ func NewInstance(opts BuildOptions) (*Instance, error) {
 		Instrument: opts.Instrument,
 	}
 	logoutSvc := &service.LogoutService{
-		Clients:    opts.ClientStore,
-		Tokens:     tokenStore,
-		Sessions:   sessionStore,
-		Keys:       opts.Keys,
-		Issuer:     opts.Issuer,
-		Instrument: opts.Instrument,
+		Clients:           opts.ClientStore,
+		Tokens:            tokenStore,
+		Sessions:          sessionStore,
+		Keys:              opts.Keys,
+		Issuer:            opts.Issuer,
+		BackChannelSender: &oauth2.HTTPBackChannelLogoutSender{},
+		Clock:             clock,
+		Instrument:        opts.Instrument,
 	}
 
 	return &Instance{

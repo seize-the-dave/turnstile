@@ -321,6 +321,16 @@ func buildRegisteredClient(req oauth2.RegistrationRequest, existingID string, is
 	if req.FrontChannelLogoutSessionRequired != nil {
 		frontChannelSessionRequired = *req.FrontChannelLogoutSessionRequired
 	}
+	backChannelURI := strings.TrimSpace(req.BackChannelLogoutURI)
+	if backChannelURI != "" {
+		if err := oauth2.ValidateBackChannelLogoutURI(backChannelURI); err != nil {
+			return nil, "", oauth2.NewError(oauth2.ErrInvalidClientMetadata, err.Error())
+		}
+	}
+	backChannelSessionRequired := false
+	if req.BackChannelLogoutSessionRequired != nil {
+		backChannelSessionRequired = *req.BackChannelLogoutSessionRequired
+	}
 
 	scope := oauth2.ParseScope(req.Scope)
 	if len(scope) == 0 {
@@ -354,6 +364,8 @@ func buildRegisteredClient(req oauth2.RegistrationRequest, existingID string, is
 		PostLogoutRedirectURIs:            postLogout,
 		FrontChannelLogoutURI:             frontChannelURI,
 		FrontChannelLogoutSessionRequired: frontChannelSessionRequired,
+		BackChannelLogoutURI:              backChannelURI,
+		BackChannelLogoutSessionRequired:  backChannelSessionRequired,
 		GrantTypes:                        grants,
 		Scopes:                            scope,
 		TokenEndpointAuthMethod:           authMethod,
@@ -381,6 +393,8 @@ func registrationResponseFromClient(client *oauth2.Client, plainSecret, regToken
 		PostLogoutRedirectURIs:            append([]string(nil), client.PostLogoutRedirectURIs...),
 		FrontChannelLogoutURI:             client.FrontChannelLogoutURI,
 		FrontChannelLogoutSessionRequired: client.FrontChannelLogoutSessionRequired,
+		BackChannelLogoutURI:              client.BackChannelLogoutURI,
+		BackChannelLogoutSessionRequired:  client.BackChannelLogoutSessionRequired,
 		TokenEndpointAuthMethod:           effectiveAuthMethod(client),
 		GrantTypes:                        grantTypesToStrings(client.GrantTypes),
 		ResponseTypes:                     responseTypesForGrants(client.GrantTypes),
