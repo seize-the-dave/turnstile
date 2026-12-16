@@ -1,0 +1,50 @@
+---
+description: Heavy documentation with references and quotations of standards for Go files
+globs: "**/*.go"
+alwaysApply: false
+---
+
+# Go Documentation and Standards References
+
+Go files in this repo are documented heavily. Every exported identifier cites the standard it implements, and quotes the normative text when the behavior is spec-defined.
+
+## Package and identifier docs
+
+- Every package has a package comment that names the standard(s) it implements. Quote Go's rule: "Every package should have a package comment, a block comment preceding the package clause." ([Code Review Comments](https://go.dev/wiki/CodeReviewComments#package-comments))
+- Every exported name has a doc comment that begins with the name. Quote Go's rule: "Every exported (capitalized) name in a program should have a doc comment." ([Effective Go](https://go.dev/doc/effective_go#commentary))
+
+## Cite and quote specs
+
+Cite the spec and section in the same style used in `internal/jws/header.go`, e.g. `(RFC 7515 section 4)`. For spec-defined behavior, add the verbatim normative sentence:
+
+```go
+// Verifier checks a PKCE code_verifier against the stored code_challenge.
+//
+// RFC 7636 section 4.6 (https://www.rfc-editor.org/rfc/rfc7636#section-4.6):
+//
+//	"<verbatim normative sentence copied from the RFC>"
+//
+// Only S256 is accepted; plain is rejected (RFC 9700, see ARCHITECTURE.md).
+func Verifier(...) error { ... }
+```
+
+- Quote only text you have verified from the source. If you can't verify it, paraphrase and mark it `(paraphrase)`.
+- Link the canonical source (RFC Editor, go.dev, or the repo's `ARCHITECTURE.md`) for each citation.
+- Put security-relevant rules in a comment directly above the check that enforces them, not only in the package doc.
+
+## Explain the why
+
+- Comments explain **why** a choice was made and which standard forces it. Don't restate what the code does.
+- Document invariants, error conditions, and concurrency expectations (e.g. "safe for concurrent use").
+- Mark deviations from a spec with `// DEVIATION:` plus the reason and a link to the issue or ADR.
+
+## Errors and examples
+
+- Error strings follow Go's rule: "Error strings should not be capitalized (unless beginning with proper nouns or acronyms) or end with punctuation." ([Code Review Comments](https://go.dev/wiki/CodeReviewComments#error-strings))
+- Document each sentinel error and the spec condition that triggers it.
+- Add runnable `Example` functions for public APIs in `_test.go` files, using the [Go doc comment syntax](https://go.dev/doc/comment).
+
+## Scope
+
+- Unexported one-line helpers may skip doc comments. Everything else in `internal/oauth2/**`, `pkg/**`, and `cmd/**` follows this rule.
+- Keep comments accurate. Update them in the same change as the code they describe.
