@@ -5,21 +5,41 @@ import (
 	"fmt"
 )
 
-// ErrInvalidAuthorizationDetails is returned for malformed or unsupported RAR (RFC 9396).
+// ErrInvalidAuthorizationDetails is the error code returned when an
+// authorization_details parameter is malformed, empty, missing a required
+// "type", or requests an unauthorized type
+// (RFC 9396 section 6, https://www.rfc-editor.org/rfc/rfc9396#section-6).
 const ErrInvalidAuthorizationDetails ErrorCode = "invalid_authorization_details"
 
-// AuthorizationDetail is one element of authorization_details (RFC 9396 §2).
+// AuthorizationDetail represents one JSON object element of the Rich
+// Authorization Requests (RAR) authorization_details array
+// (RFC 9396 section 2, https://www.rfc-editor.org/rfc/rfc9396#section-2).
+//
+// RFC 9396 section 2:
+//
+//	"type: An identifier for the authorization details type as a string. The
+//	value of the type field determines the allowable contents of the object
+//	that contains it. The value is unique for the described API in the context
+//	of the AS. This field is REQUIRED."
 type AuthorizationDetail struct {
-	Type       string         `json:"type"`
-	Locations  []string       `json:"locations,omitempty"`
-	Actions    []string       `json:"actions,omitempty"`
-	Datatypes  []string       `json:"datatypes,omitempty"`
-	Identifier string         `json:"identifier,omitempty"`
-	Privileges []string       `json:"privileges,omitempty"`
-	Extra      map[string]any `json:"-"`
+	// Type is the required RAR type identifier (RFC 9396 section 2).
+	Type string `json:"type"`
+	// Locations lists target resource server URI strings (RFC 9396 section 2.2).
+	Locations []string `json:"locations,omitempty"`
+	// Actions lists permitted operations at the resource (RFC 9396 section 2.2).
+	Actions []string `json:"actions,omitempty"`
+	// Datatypes lists requested data types (RFC 9396 section 2.2).
+	Datatypes []string `json:"datatypes,omitempty"`
+	// Identifier identifies a specific resource at the RS (RFC 9396 section 2.2).
+	Identifier string `json:"identifier,omitempty"`
+	// Privileges lists requested privilege levels (RFC 9396 section 2.2).
+	Privileges []string `json:"privileges,omitempty"`
+	// Extra preserves type-specific extension members not listed above.
+	Extra map[string]any `json:"-"`
 }
 
-// MarshalJSON encodes common fields plus Extra extension members.
+// MarshalJSON encodes d into a JSON object containing its common RFC 9396
+// section 2.2 fields and any Extra extension members.
 func (d AuthorizationDetail) MarshalJSON() ([]byte, error) {
 	m := make(map[string]any, 6+len(d.Extra))
 	m["type"] = d.Type
@@ -47,7 +67,8 @@ func (d AuthorizationDetail) MarshalJSON() ([]byte, error) {
 	return json.Marshal(m)
 }
 
-// UnmarshalJSON decodes common fields and preserves extensions in Extra.
+// UnmarshalJSON decodes a JSON object into d, requiring a non-empty "type"
+// member (RFC 9396 section 2) and preserving unknown fields in Extra.
 func (d *AuthorizationDetail) UnmarshalJSON(data []byte) error {
 	var m map[string]json.RawMessage
 	if err := json.Unmarshal(data, &m); err != nil {
@@ -98,7 +119,11 @@ func (d *AuthorizationDetail) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// ParseAuthorizationDetails parses the authorization_details form parameter (JSON array).
+// ParseAuthorizationDetails decodes a JSON-array authorization_details
+// parameter and validates that it is non-empty and every object carries a
+// non-empty "type" (RFC 9396 section 2 and section 6,
+// https://www.rfc-editor.org/rfc/rfc9396#section-2).
+// Returns (nil, nil) when raw is empty, or ErrInvalidAuthorizationDetails on error.
 func ParseAuthorizationDetails(raw string) ([]AuthorizationDetail, error) {
 	if raw == "" {
 		return nil, nil
@@ -118,7 +143,8 @@ func ParseAuthorizationDetails(raw string) ([]AuthorizationDetail, error) {
 	return details, nil
 }
 
-// CloneAuthorizationDetails returns a deep copy of details.
+// CloneAuthorizationDetails returns a deep copy of in so stored codes and
+// tokens do not share mutable slice or map backing storage.
 func CloneAuthorizationDetails(in []AuthorizationDetail) []AuthorizationDetail {
 	if len(in) == 0 {
 		return nil
@@ -140,8 +166,9 @@ func CloneAuthorizationDetails(in []AuthorizationDetail) []AuthorizationDetail {
 	return out
 }
 
-// AllowsAuthorizationDetails reports whether every detail type is permitted for the client.
-// When the client has no registered types, any type is allowed (open registration).
+// AllowsAuthorizationDetails reports whether every detail's "type" is permitted
+// for the client (RFC 9396 section 10, https://www.rfc-editor.org/rfc/rfc9396#section-10).
+// When the client has no registered AuthorizationDetailTypes, any type is allowed.
 func (c *Client) AllowsAuthorizationDetails(details []AuthorizationDetail) bool {
 	if c == nil || len(details) == 0 {
 		return true
@@ -161,7 +188,10 @@ func (c *Client) AllowsAuthorizationDetails(details []AuthorizationDetail) bool 
 	return true
 }
 
-// ValidateAuthorizationDetails parses and checks client allowance.
+// ValidateAuthorizationDetails parses raw with ParseAuthorizationDetails and
+// enforces client.AllowsAuthorizationDetails, returning
+// ErrInvalidAuthorizationDetails if parsing or policy validation fails
+// (RFC 9396 section 6, https://www.rfc-editor.org/rfc/rfc9396#section-6).
 func ValidateAuthorizationDetails(client *Client, raw string) ([]AuthorizationDetail, error) {
 	details, err := ParseAuthorizationDetails(raw)
 	if err != nil {

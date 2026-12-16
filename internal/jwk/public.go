@@ -9,7 +9,14 @@ import (
 	"math/big"
 )
 
-// PublicKey returns the Go crypto public key for this JWK (RSA or EC).
+// PublicKey decodes k into a Go crypto public key (*rsa.PublicKey or
+// *ecdsa.PublicKey) per RFC 7518 sections 6.2.1 and 6.3.1
+// (https://www.rfc-editor.org/rfc/rfc7518#section-6).
+//
+// For EC keys, the decoded point (x, y) is verified to lie on the named curve
+// to prevent invalid-curve attacks (RFC 8725 section 3.4). Returns an error if
+// k.KeyType is unsupported, required parameters are missing or malformed, or
+// curve validation fails. Safe for concurrent use.
 func (k Key) PublicKey() (any, error) {
 	switch k.KeyType {
 	case "RSA":
@@ -49,6 +56,8 @@ func (k Key) ecdsaPublic() (*ecdsa.PublicKey, error) {
 	if err != nil {
 		return nil, fmt.Errorf("jwk: y: %w", err)
 	}
+	// RFC 8725 section 3.4 / RFC 7518 section 6.2.1: validate that the decoded
+	// point lies on the declared curve before accepting it for verification.
 	if !curve.IsOnCurve(x, y) {
 		return nil, fmt.Errorf("jwk: point not on curve")
 	}

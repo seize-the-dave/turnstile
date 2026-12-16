@@ -15,33 +15,74 @@ import (
 	"go.opentelemetry.io/otel/codes"
 )
 
-// TokenService handles the token endpoint (RFC 6749 section 3.2).
+// TokenService handles the OAuth 2.0 token endpoint (RFC 6749 section 3.2,
+// https://www.rfc-editor.org/rfc/rfc6749#section-3.2) as well as token
+// revocation (RFC 7009, https://www.rfc-editor.org/rfc/rfc7009), token
+// introspection (RFC 7662, https://www.rfc-editor.org/rfc/rfc7662), and the
+// OpenID Connect UserInfo endpoint (OpenID Connect Core 1.0 section 5.3,
+// https://openid.net/specs/openid-connect-core-1_0.html#UserInfo).
+//
+// Supported grant types: authorization_code (RFC 6749 section 4.1 + RFC 7636
+// PKCE), client_credentials (RFC 6749 section 4.4), refresh_token with
+// rotation (RFC 6749 section 6 + RFC 9700 section 4.14), device_code
+// (RFC 8628), CIBA poll (OpenID CIBA Core 1.0), JWT/SAML 2.0 bearer assertions
+// (RFC 7521 / RFC 7522 / RFC 7523), and token exchange (RFC 8693).
+//
+// Invariants:
+//   - Clients, Tokens, Generator, and Clock must be non-nil before calling
+//     any method on TokenService.
+//   - Struct fields are read-only after initialization.
+//
+// Concurrency: TokenService is safe for concurrent use by multiple goroutines,
+// provided the injected stores, signers, and verifiers are concurrency-safe.
 type TokenService struct {
-	Clients    oauth2.ClientStore
-	Codes      oauth2.CodeStore
-	Devices    oauth2.DeviceStore
-	CIBA       oauth2.CIBAStore
-	Tokens     oauth2.TokenStore
-	Generator  oauth2.TokenGenerator
-	Clock      oauth2.Clock
-	Config     oauth2.ServerConfig
+	// Clients resolves and authenticates OAuth 2.0 clients.
+	Clients oauth2.ClientStore
+	// Codes consumes single-use authorization codes (RFC 6749 section 4.1.2).
+	Codes oauth2.CodeStore
+	// Devices tracks RFC 8628 device authorization records and poll intervals.
+	Devices oauth2.DeviceStore
+	// CIBA tracks OpenID Connect CIBA authentication requests and poll intervals.
+	CIBA oauth2.CIBAStore
+	// Tokens persists hashed access and refresh tokens and code-issue audit records.
+	Tokens oauth2.TokenStore
+	// Generator produces cryptographically random opaque tokens and jti values.
+	Generator oauth2.TokenGenerator
+	// Clock supplies the current time for token issuance and expiry checks.
+	Clock oauth2.Clock
+	// Config supplies token TTLs and protocol flags (e.g. FAPICIBA).
+	Config oauth2.ServerConfig
+	// Instrument optionally attaches OpenTelemetry tracing and token metrics.
 	Instrument *telemetry.Instrumentation
-	// Issuer is the authorization server issuer identifier (RFC 8414 / RFC 9068 iss).
+	// Issuer is the authorization server canonical issuer identifier
+	// (RFC 8414 section 2, RFC 9068 section 2.2 iss).
 	Issuer string
-	// AccessJWT signs RFC 9068 JWT access tokens when a client requests format=jwt.
+	// AccessJWT signs RFC 9068 JWT access tokens (typ=at+jwt) when a client
+	// uses access_token_format=jwt or requests urn:ietf:params:oauth:token-type:jwt.
 	AccessJWT oauth2.AccessTokenJWTSigner
-	// JWTAccess optionally verifies JWT access tokens during introspection (RFC 7515).
-	// When nil, only opaque tokens from TokenStore are introspected.
+	// JWTAccess optionally verifies JWT access tokens during introspection
+	// (RFC 7662), token exchange (RFC 8693), and UserInfo (OIDC Core section 5.3).
+	// When nil, only opaque tokens from Tokens are accepted.
 	JWTAccess oauth2.JWTVerifier
-	// Assertions holds RFC 7521 assertion profiles (client auth and/or grants).
+	// Assertions holds RFC 7521 assertion profiles for client authentication
+	// and JWT/SAML 2.0 bearer authorization grants.
 	Assertions *oauth2.AssertionRegistry
-	// IDTokens signs OpenID Connect ID Tokens when scope includes openid.
+	// IDTokens signs OpenID Connect ID Tokens when the granted scope includes
+	// openid (OpenID Connect Core 1.0 section 2).
 	IDTokens oauth2.IDTokenSigner
-	// Sessions binds OP session IDs for OIDC Front-Channel Logout (optional).
+	// Sessions binds OP session IDs (sid) for OpenID Connect Front-Channel
+	// Logout (https://openid.net/specs/openid-connect-frontchannel-1_0.html). Optional.
 	Sessions oauth2.SessionStore
 }
 
-// Token processes a token request and returns tokens or a protocol error.
+// Token dispatches an OAuth 2.0 token endpoint request by grant_type and
+// returns a token response or protocol error (RFC 6749 section 3.2,
+// https://www.rfc-editor.org/rfc/rfc6749#section-3.2).
+//
+// The resource owner password credentials grant (RFC 6749 section 4.3) is
+// intentionally omitted per RFC 9700 section 2.4
+// (https://www.rfc-editor.org/rfc/rfc9700#section-2.4, see ARCHITECTURE.md)
+// and returns unsupported_grant_type.
 func (s *TokenService) Token(ctx context.Context, req oauth2.TokenRequest, basicClientID, basicClientSecret string) (*oauth2.TokenResponse, error) {
 	tr := s.tracer()
 	ctx, span := tr.Start(ctx, "TokenService.Token")
@@ -92,6 +133,12 @@ func (s *TokenService) authorizationCode(ctx context.Context, span telemetry.Spa
 		return nil, err
 	}
 
+	// RFC 6749 section 4.1.2 (https://www.rfc-editor.org/rfc/rfc6749#section-4.1.2):
+	//
+	//	"The client MUST NOT use the authorization code more than once. If an
+	//	authorization code is used more than once, the authorization server
+	//	MUST deny the request and SHOULD revoke (when possible) all tokens
+	//	previously issued based on that authorization code."
 	if prior, ok, _ := s.Tokens.GetCodeIssue(ctx, req.Code); ok && prior != nil {
 		_ = s.Tokens.RevokeByAccessTokenHash(ctx, prior.AccessTokenHash)
 		_ = s.Tokens.RevokeByRefreshTokenHash(ctx, prior.RefreshTokenHash)
@@ -105,11 +152,22 @@ func (s *TokenService) authorizationCode(ctx context.Context, span telemetry.Spa
 		recordSpanError(span, err)
 		return nil, err
 	}
+	// RFC 6749 section 4.1.2 / 4.1.3 (https://www.rfc-editor.org/rfc/rfc6749#section-4.1.3):
+	//
+	//	"The authorization code is bound to the client identifier and
+	//	redirection URI."
 	if codeRec.ClientID != client.ID || codeRec.RedirectURI != req.RedirectURI {
 		err := oauth2.NewError(oauth2.ErrInvalidGrant, "code mismatch")
 		recordSpanError(span, err)
 		return nil, err
 	}
+	// RFC 7636 section 4.6 (https://www.rfc-editor.org/rfc/rfc7636#section-4.6):
+	//
+	//	"Upon receipt of the request at the token endpoint, the server verifies
+	//	it by calculating the code challenge from the received "code_verifier"
+	//	and comparing it with the previously associated "code_challenge", after
+	//	first transforming it according to the "code_challenge_method" method
+	//	specified by the client."
 	if err := oauth2.VerifyPKCE(req.CodeVerifier, codeRec.PKCE); err != nil {
 		recordSpanError(span, err)
 		return nil, err
@@ -183,6 +241,10 @@ func (s *TokenService) clientCredentials(ctx context.Context, span telemetry.Spa
 		recordSpanError(span, err)
 		return nil, err
 	}
+	// RFC 6749 section 4.4 (https://www.rfc-editor.org/rfc/rfc6749#section-4.4):
+	//
+	//	"The client credentials grant type MUST only be used by confidential
+	//	clients."
 	if client.Type != oauth2.ClientConfidential {
 		err := oauth2.NewError(oauth2.ErrUnauthorizedClient, "public clients may not use client credentials")
 		recordSpanError(span, err)
@@ -245,12 +307,19 @@ func (s *TokenService) refreshToken(ctx context.Context, span telemetry.Span, re
 		recordSpanError(span, err)
 		return nil, err
 	}
+	// RFC 6749 section 6 (https://www.rfc-editor.org/rfc/rfc6749#section-6):
+	// refresh tokens are bound to the client to which they were issued (paraphrase).
 	if refreshRec.ClientID != client.ID {
 		err := oauth2.NewError(oauth2.ErrInvalidGrant, "refresh token mismatch")
 		recordSpanError(span, err)
 		return nil, err
 	}
 
+	// RFC 6749 section 6 (https://www.rfc-editor.org/rfc/rfc6749#section-6):
+	//
+	//	"The requested scope MUST NOT include any scope not originally granted
+	//	by the resource owner, and if omitted is treated as equal to the scope
+	//	originally granted by the resource owner."
 	scope, ok := refreshRec.Scope.Narrow(req.Scope)
 	if !ok {
 		err := oauth2.NewError(oauth2.ErrInvalidScope, "scope exceeds original grant")
@@ -258,6 +327,13 @@ func (s *TokenService) refreshToken(ctx context.Context, span telemetry.Span, re
 		return nil, err
 	}
 
+	// RFC 9449 section 5 (https://www.rfc-editor.org/rfc/rfc9449#section-5):
+	//
+	//	"When an authorization server supporting DPoP issues a refresh token to
+	//	a public client that presents a valid DPoP proof at the token endpoint,
+	//	the refresh token MUST be bound to the respective public key. The
+	//	binding MUST be validated when the refresh token is later presented to
+	//	get new access tokens."
 	if refreshRec.ConfirmationJKT != "" {
 		if req.DPoP == nil || req.DPoP.Thumbprint != refreshRec.ConfirmationJKT {
 			err := oauth2.NewError(oauth2.ErrInvalidDPoPProof, "refresh token requires matching DPoP proof")
@@ -265,6 +341,12 @@ func (s *TokenService) refreshToken(ctx context.Context, span telemetry.Span, re
 			return nil, err
 		}
 	}
+	// RFC 8705 section 4 (https://www.rfc-editor.org/rfc/rfc8705#section-4):
+	//
+	//	"When the authorization server issues a refresh token to such a client,
+	//	it SHOULD also bind the refresh token to the respective certificate and
+	//	check the binding when the refresh token is presented to get new access
+	//	tokens."
 	if refreshRec.ConfirmationX5TS256 != "" {
 		thumb := oauth2.CertificateSHA256Thumbprint(req.ClientCertificate)
 		if thumb == "" || thumb != refreshRec.ConfirmationX5TS256 {
@@ -274,6 +356,13 @@ func (s *TokenService) refreshToken(ctx context.Context, span telemetry.Span, re
 		}
 	}
 
+	// RFC 9700 section 2.2 / 4.14 (https://www.rfc-editor.org/rfc/rfc9700#section-2.2):
+	//
+	//	"Refresh tokens for public clients MUST be sender-constrained or use
+	//	refresh token rotation as described in Section 4.14."
+	//
+	// Rotate on every refresh by invalidating the presented refresh token before
+	// issuing a replacement.
 	_ = s.Tokens.DeleteRefreshToken(ctx, req.RefreshToken)
 
 	resources, err := resolveTokenResources(client, refreshRec.Resources, req.Resources)
@@ -379,6 +468,11 @@ func (s *TokenService) issueTokens(ctx context.Context, client *oauth2.Client, s
 		return nil, nil, nil, oauth2.NewError(oauth2.ErrServerError, "failed to store access token")
 	}
 
+	// RFC 9449 section 5 (https://www.rfc-editor.org/rfc/rfc9449#section-5):
+	//
+	//	"A token_type of DPoP MUST be included in the access token response to
+	//	signal to the client that the access token was bound to its DPoP key
+	//	and can be used as described in Section 7.1."
 	tokenType := "Bearer"
 	if jkt != "" {
 		tokenType = oauth2.TokenTypeDPoP
@@ -529,6 +623,13 @@ func (s *TokenService) deviceCode(ctx context.Context, span telemetry.Span, req 
 		return nil, err
 	}
 
+	// RFC 8628 section 3.5 (https://www.rfc-editor.org/rfc/rfc8628#section-3.5):
+	// enforce minimum polling interval and return slow_down, expired_token,
+	// access_denied, or authorization_pending as appropriate.
+	//
+	//	"slow_down: A variant of "authorization_pending", the authorization
+	//	request is still pending and polling should continue, but the interval
+	//	MUST be increased by 5 seconds for this and all subsequent requests."
 	now := s.Clock.Now()
 	_, tooFast, err := s.Devices.RecordPoll(ctx, req.DeviceCode, now)
 	if err != nil {
@@ -595,6 +696,8 @@ func (s *TokenService) cibaGrant(ctx context.Context, span telemetry.Span, req o
 		recordSpanError(span, err)
 		return nil, err
 	}
+	// FAPI-CIBA profile: require confidential client authentication and
+	// sender-constrained tokens (DPoP or mTLS) on the token endpoint (paraphrase).
 	if s.Config.FAPICIBA || client.FAPICIBA {
 		if err := oauth2.ValidateFAPICIBAClient(client); err != nil {
 			recordSpanError(span, err)
@@ -700,7 +803,19 @@ func (s *TokenService) cibaGrant(ctx context.Context, span telemetry.Span, req o
 	return resp, nil
 }
 
-// ParseBasicAuth decodes RFC 6749 section 2.3.1 client password authentication.
+// ParseBasicAuth decodes HTTP Basic client password authentication credentials
+// from an Authorization header per RFC 6749 section 2.3.1
+// (https://www.rfc-editor.org/rfc/rfc6749#section-2.3.1).
+//
+// RFC 6749 section 2.3.1:
+//
+//	"The client identifier is encoded using the
+//	"application/x-www-form-urlencoded" encoding algorithm per Appendix B,
+//	and the encoded value is used as the username; the client password is
+//	encoded using the same algorithm and used as the password."
+//
+// If URL-unescaping fails for non-conformant clients, ParseBasicAuth falls back
+// to the raw decoded username and password pair.
 func ParseBasicAuth(authHeader string) (clientID, clientSecret string, ok bool) {
 	const prefix = "Basic "
 	if !strings.HasPrefix(authHeader, prefix) {

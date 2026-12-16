@@ -5,18 +5,29 @@ import (
 	"fmt"
 )
 
-// Registered claim names (RFC 7519 section 4.1).
+// Registered JWT claim names (RFC 7519 section 4.1,
+// https://www.rfc-editor.org/rfc/rfc7519#section-4.1).
 const (
-	ClaimIssuer    = "iss"
-	ClaimSubject   = "sub"
-	ClaimAudience  = "aud"
+	// ClaimIssuer is the "iss" (Issuer) claim name (RFC 7519 section 4.1.1).
+	ClaimIssuer = "iss"
+	// ClaimSubject is the "sub" (Subject) claim name (RFC 7519 section 4.1.2).
+	ClaimSubject = "sub"
+	// ClaimAudience is the "aud" (Audience) claim name (RFC 7519 section 4.1.3).
+	ClaimAudience = "aud"
+	// ClaimExpiresAt is the "exp" (Expiration Time) claim name (RFC 7519 section 4.1.4).
 	ClaimExpiresAt = "exp"
+	// ClaimNotBefore is the "nbf" (Not Before) claim name (RFC 7519 section 4.1.5).
 	ClaimNotBefore = "nbf"
-	ClaimIssuedAt  = "iat"
-	ClaimID        = "jti"
+	// ClaimIssuedAt is the "iat" (Issued At) claim name (RFC 7519 section 4.1.6).
+	ClaimIssuedAt = "iat"
+	// ClaimID is the "jti" (JWT ID) claim name (RFC 7519 section 4.1.7).
+	ClaimID = "jti"
 )
 
-// Claims is a JWT claims set (RFC 7519 section 4) with registered and private claims.
+// Claims is a JWT Claims Set containing RFC 7519 section 4.1 registered claims,
+// optional RFC 7800 proof-of-possession confirmation ("cnf"), and arbitrary
+// public or private claims in Private (RFC 7519 section 4,
+// https://www.rfc-editor.org/rfc/rfc7519#section-4).
 type Claims struct {
 	Issuer       string         `json:"iss,omitempty"`
 	Subject      string         `json:"sub,omitempty"`
@@ -29,7 +40,9 @@ type Claims struct {
 	Private      map[string]any `json:"-"`
 }
 
-// MarshalJSON encodes registered and private claims into one JSON object.
+// MarshalJSON encodes registered and Private claims into a single JSON object
+// (RFC 7519 section 4). Entries in Private whose key matches a registered claim
+// name are ignored so typed struct fields remain authoritative.
 func (c Claims) MarshalJSON() ([]byte, error) {
 	m := make(map[string]any, 8+len(c.Private))
 	if c.Issuer != "" {
@@ -65,7 +78,8 @@ func (c Claims) MarshalJSON() ([]byte, error) {
 	return json.Marshal(m)
 }
 
-// UnmarshalJSON decodes a claims JSON object into registered fields and Private.
+// UnmarshalJSON decodes a JWT Claims Set JSON object into typed registered
+// fields and Private (RFC 7519 section 4).
 func (c *Claims) UnmarshalJSON(data []byte) error {
 	var m map[string]json.RawMessage
 	if err := json.Unmarshal(data, &m); err != nil {

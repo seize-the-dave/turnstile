@@ -6,42 +6,74 @@ import (
 	"strings"
 )
 
-// DefaultProtectedResourceWellKnown is the RFC 9728 well-known path suffix.
+// DefaultProtectedResourceWellKnown is the default well-known URI path suffix
+// for OAuth 2.0 Protected Resource Metadata (RFC 9728 section 3,
+// https://www.rfc-editor.org/rfc/rfc9728#section-3).
 const DefaultProtectedResourceWellKnown = "oauth-protected-resource"
 
-// ProtectedResourceMetadata is RFC 9728 OAuth 2.0 Protected Resource Metadata.
+// ProtectedResourceMetadata is the JSON metadata document published by a
+// protected resource server (RFC 9728 section 2,
+// https://www.rfc-editor.org/rfc/rfc9728#section-2).
 type ProtectedResourceMetadata struct {
-	Resource                             string   `json:"resource"`
-	AuthorizationServers                 []string `json:"authorization_servers,omitempty"`
-	JWKSURI                              string   `json:"jwks_uri,omitempty"`
-	ScopesSupported                      []string `json:"scopes_supported,omitempty"`
-	BearerMethodsSupported               []string `json:"bearer_methods_supported,omitempty"`
-	ResourceSigningAlgValuesSupported    []string `json:"resource_signing_alg_values_supported,omitempty"`
-	ResourceName                         string   `json:"resource_name,omitempty"`
-	ResourceDocumentation                string   `json:"resource_documentation,omitempty"`
-	ResourcePolicyURI                    string   `json:"resource_policy_uri,omitempty"`
-	ResourceTosURI                       string   `json:"resource_tos_uri,omitempty"`
-	TLSClientCertificateBoundAccessTokens bool     `json:"tls_client_certificate_bound_access_tokens,omitempty"`
-	AuthorizationDetailsTypesSupported   []string `json:"authorization_details_types_supported,omitempty"`
-	DPoPSigningAlgValuesSupported        []string `json:"dpop_signing_alg_values_supported,omitempty"`
-	DPoPBoundAccessTokensRequired        bool     `json:"dpop_bound_access_tokens_required,omitempty"`
+	// Resource is the protected resource's resource identifier URL (REQUIRED, RFC 9728 section 2).
+	Resource string `json:"resource"`
+	// AuthorizationServers lists issuer identifiers of authorization servers
+	// trusted by this resource server (RFC 9728 section 2).
+	AuthorizationServers []string `json:"authorization_servers,omitempty"`
+	// JWKSURI is the URL of the resource server's public JWK Set (RFC 9728 section 2).
+	JWKSURI string `json:"jwks_uri,omitempty"`
+	// ScopesSupported lists OAuth 2.0 scopes accepted by this protected resource.
+	ScopesSupported []string `json:"scopes_supported,omitempty"`
+	// BearerMethodsSupported lists supported RFC 6750 bearer token presentation
+	// methods, e.g. ["header"] (RFC 9728 section 2).
+	BearerMethodsSupported []string `json:"bearer_methods_supported,omitempty"`
+	// ResourceSigningAlgValuesSupported lists JWS algorithms supported by the RS.
+	ResourceSigningAlgValuesSupported []string `json:"resource_signing_alg_values_supported,omitempty"`
+	// ResourceName is a human-readable display name for the protected resource.
+	ResourceName string `json:"resource_name,omitempty"`
+	// ResourceDocumentation is a URL with developer documentation for the RS.
+	ResourceDocumentation string `json:"resource_documentation,omitempty"`
+	// ResourcePolicyURI is a URL describing the resource's data-usage policy.
+	ResourcePolicyURI string `json:"resource_policy_uri,omitempty"`
+	// ResourceTosURI is a URL describing the resource's terms of service.
+	ResourceTosURI string `json:"resource_tos_uri,omitempty"`
+	// TLSClientCertificateBoundAccessTokens indicates support for RFC 8705
+	// mTLS certificate-bound access tokens (RFC 9728 section 2).
+	TLSClientCertificateBoundAccessTokens bool `json:"tls_client_certificate_bound_access_tokens,omitempty"`
+	// AuthorizationDetailsTypesSupported lists supported RFC 9396 RAR types.
+	AuthorizationDetailsTypesSupported []string `json:"authorization_details_types_supported,omitempty"`
+	// DPoPSigningAlgValuesSupported lists supported RFC 9449 DPoP proof JWS algorithms.
+	DPoPSigningAlgValuesSupported []string `json:"dpop_signing_alg_values_supported,omitempty"`
+	// DPoPBoundAccessTokensRequired indicates that this resource server requires
+	// RFC 9449 DPoP-bound access tokens (RFC 9728 section 2).
+	DPoPBoundAccessTokensRequired bool `json:"dpop_bound_access_tokens_required,omitempty"`
 }
 
-// ProtectedResourceMetadataOptions configures BuildProtectedResourceMetadata.
+// ProtectedResourceMetadataOptions configures BuildProtectedResourceMetadata
+// (RFC 9728 section 2, https://www.rfc-editor.org/rfc/rfc9728#section-2).
 type ProtectedResourceMetadataOptions struct {
-	Resource              string
-	AuthorizationServers  []string
-	ScopesSupported       []string
+	// Resource is the protected resource identifier URL.
+	Resource string
+	// AuthorizationServers lists trusted AS issuer identifiers.
+	AuthorizationServers []string
+	// ScopesSupported lists scopes accepted by the resource.
+	ScopesSupported []string
+	// BearerMethodsSupported lists supported RFC 6750 bearer methods.
 	BearerMethodsSupported []string
-	ResourceName          string
+	// ResourceName is an optional display name.
+	ResourceName string
+	// ResourceDocumentation is an optional documentation URL.
 	ResourceDocumentation string
-	// Include defaults: header bearer method, tls_client_certificate_bound_access_tokens,
-	// and common DPoP algs when the corresponding slices/bools are left empty/false.
+	// WithDefaults populates default bearer methods ("header"), mTLS
+	// certificate-bound support, asymmetric DPoP algorithms, and common RAR
+	// types when the corresponding fields are left unset.
 	WithDefaults bool
 }
 
-// NormalizeResourceIdentifier validates and normalizes an RFC 9728 resource identifier.
-// Trailing slash on the path root is trimmed; fragment is rejected; query is allowed but discouraged.
+// NormalizeResourceIdentifier validates and normalizes an RFC 9728 protected
+// resource identifier URL (RFC 9728 section 2 and section 3.1,
+// https://www.rfc-editor.org/rfc/rfc9728#section-3.1).
+// Rejects non-absolute URLs and fragment components, and strips a bare root "/".
 func NormalizeResourceIdentifier(resource string) (string, error) {
 	resource = strings.TrimSpace(resource)
 	if resource == "" {
@@ -63,8 +95,19 @@ func NormalizeResourceIdentifier(resource string) (string, error) {
 	return u.String(), nil
 }
 
-// ProtectedResourceMetadataURL builds the well-known metadata URL for a resource identifier (RFC 9728 §3).
-// wellKnownSuffix defaults to oauth-protected-resource.
+// ProtectedResourceMetadataURL constructs the well-known metadata URL for
+// resourceIdentifier by inserting /.well-known/<wellKnownSuffix> between the
+// host and any path/query components (RFC 9728 section 3.1,
+// https://www.rfc-editor.org/rfc/rfc9728#section-3.1).
+//
+// RFC 9728 section 3.1:
+//
+//	"If the resource identifier value contains a path or query component, any
+//	terminating slash (/) following the host component MUST be removed before
+//	inserting /.well-known/ and the well-known URI path suffix between the
+//	host component and the path and/or query components."
+//
+// wellKnownSuffix defaults to DefaultProtectedResourceWellKnown.
 func ProtectedResourceMetadataURL(resourceIdentifier, wellKnownSuffix string) (string, error) {
 	resourceIdentifier, err := NormalizeResourceIdentifier(resourceIdentifier)
 	if err != nil {
@@ -85,12 +128,14 @@ func ProtectedResourceMetadataURL(resourceIdentifier, wellKnownSuffix string) (s
 	if path != "" {
 		u.Path += "/" + path
 	}
-	// Keep query from the resource identifier when present (RFC 9728 §3.1).
+	// Keep query from the resource identifier when present (RFC 9728 section 3.1).
 	return u.String(), nil
 }
 
-// ResourceIdentifierFromMetadataRequest reconstructs the resource identifier that maps to a metadata request URL.
-// requestURL is the full URL used to fetch metadata (e.g. https://rs.example/.well-known/oauth-protected-resource/api).
+// ResourceIdentifierFromMetadataRequest reverses ProtectedResourceMetadataURL,
+// reconstructing the normalized resource identifier corresponding to an
+// incoming metadata request URL (RFC 9728 section 3.1,
+// https://www.rfc-editor.org/rfc/rfc9728#section-3.1).
 func ResourceIdentifierFromMetadataRequest(requestURL, wellKnownSuffix string) (string, error) {
 	if wellKnownSuffix == "" {
 		wellKnownSuffix = DefaultProtectedResourceWellKnown
@@ -119,7 +164,8 @@ func ResourceIdentifierFromMetadataRequest(requestURL, wellKnownSuffix string) (
 	return NormalizeResourceIdentifier(out.String())
 }
 
-// BuildProtectedResourceMetadata constructs RFC 9728 metadata for a resource.
+// BuildProtectedResourceMetadata constructs a ProtectedResourceMetadata
+// document from opts (RFC 9728 section 2, https://www.rfc-editor.org/rfc/rfc9728#section-2).
 func BuildProtectedResourceMetadata(opts ProtectedResourceMetadataOptions) (ProtectedResourceMetadata, error) {
 	resource, err := NormalizeResourceIdentifier(opts.Resource)
 	if err != nil {
@@ -155,7 +201,15 @@ func BuildProtectedResourceMetadata(opts ProtectedResourceMetadataOptions) (Prot
 	return meta, nil
 }
 
-// ValidateProtectedResourceMetadata checks RFC 9728 §3.3: resource must equal the expected identifier.
+// ValidateProtectedResourceMetadata verifies that meta.Resource exactly matches
+// expectedResource to prevent resource metadata spoofing.
+//
+// RFC 9728 section 3.3 (https://www.rfc-editor.org/rfc/rfc9728#section-3.3):
+//
+//	"The resource value returned MUST be identical to the protected resource's
+//	resource identifier value into which the well-known URI path suffix was
+//	inserted to create the URL used to retrieve the metadata. If these values
+//	are not identical, the data contained in the response MUST NOT be used."
 func ValidateProtectedResourceMetadata(meta ProtectedResourceMetadata, expectedResource string) error {
 	expected, err := NormalizeResourceIdentifier(expectedResource)
 	if err != nil {

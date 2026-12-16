@@ -1,4 +1,22 @@
-// Package config loads authorization server configuration.
+// Package config loads and validates authorization server configuration files
+// for multi-issuer routing, static OAuth 2.0 clients, and JWA signing keys.
+//
+// Standards enforced during configuration loading:
+//   - RFC 6749 section 2 (https://www.rfc-editor.org/rfc/rfc6749#section-2):
+//     client types, grant types, scopes, and redirect URIs
+//   - RFC 7517 / RFC 7518 (https://www.rfc-editor.org/rfc/rfc7517,
+//     https://www.rfc-editor.org/rfc/rfc7518): JWK/JWA key-algorithm matching
+//   - RFC 7591 section 3.1.1 (https://www.rfc-editor.org/rfc/rfc7591#section-3.1.1):
+//     open vs. initial-access-token dynamic client registration policy
+//   - RFC 8252 (https://www.rfc-editor.org/rfc/rfc8252): native apps must be
+//     public clients with validated loopback/private-use/claimed-HTTPS redirects
+//   - RFC 8705 (https://www.rfc-editor.org/rfc/rfc8705): mTLS client auth
+//     metadata and certificate-bound access tokens
+//   - RFC 9068 (https://www.rfc-editor.org/rfc/rfc9068): JWT access token format
+//   - RFC 9396 (https://www.rfc-editor.org/rfc/rfc9396): RAR detail types
+//   - RFC 8176 (https://www.rfc-editor.org/rfc/rfc8176): required_amr policy
+//   - OpenID Connect Front-Channel Logout 1.0 & CIBA Core 1.0
+//   - See ARCHITECTURE.md "Multi-issuer (hostname routing)" and "Extension points".
 package config
 
 import (
@@ -11,43 +29,56 @@ import (
 	"go-auth/internal/store/memory"
 )
 
-// ClientsFile is the on-disk client registry schema.
+// ClientsFile is the on-disk JSON schema for static OAuth 2.0 client
+// registrations loaded by [LoadClientStore] (see configs/clients.example.json).
 type ClientsFile struct {
 	Clients []ClientEntry `json:"clients"`
 }
 
-// ClientEntry is one OAuth client in a clients file.
+// ClientEntry represents a single OAuth 2.0 / OIDC client entry in a static
+// clients or issuers configuration file. Fields map to RFC 6749 section 2
+// (https://www.rfc-editor.org/rfc/rfc6749#section-2), RFC 8252
+// (https://www.rfc-editor.org/rfc/rfc8252), RFC 8705
+// (https://www.rfc-editor.org/rfc/rfc8705), RFC 9068
+// (https://www.rfc-editor.org/rfc/rfc9068), RFC 9396
+// (https://www.rfc-editor.org/rfc/rfc9396), RFC 8176
+// (https://www.rfc-editor.org/rfc/rfc8176), and OpenID Connect Logout/CIBA
+// metadata. Plaintext ClientSecret values are hashed with SHA-256 on load so
+// secrets are never retained in plaintext in memory (ARCHITECTURE.md).
 type ClientEntry struct {
-	ClientID                        string   `json:"client_id"`
-	ClientSecret                    string   `json:"client_secret,omitempty"`
-	Type                            string   `json:"type"`
-	ApplicationType                 string   `json:"application_type,omitempty"` // native | web (RFC 8252 / RFC 10017)
-	RedirectURIs                    []string `json:"redirect_uris"`
+	ClientID                          string   `json:"client_id"`
+	ClientSecret                      string   `json:"client_secret,omitempty"`
+	Type                              string   `json:"type"`
+	ApplicationType                   string   `json:"application_type,omitempty"` // native | web (RFC 8252 / RFC 10017)
+	RedirectURIs                      []string `json:"redirect_uris"`
 	PostLogoutRedirectURIs            []string `json:"post_logout_redirect_uris,omitempty"`
 	FrontChannelLogoutURI             string   `json:"frontchannel_logout_uri,omitempty"`
 	FrontChannelLogoutSessionRequired bool     `json:"frontchannel_logout_session_required,omitempty"`
 	GrantTypes                        []string `json:"grant_types"`
-	Scopes                          []string `json:"scopes"`
-	ScopesString                    string   `json:"scopes_string,omitempty"` // alternative: space-delimited
-	AccessTokenFormat               string   `json:"access_token_format,omitempty"`
-	AccessTokenAudiences            []string `json:"access_token_audiences,omitempty"`
-	Resources                       []string `json:"resources,omitempty"`
-	TokenEndpointAuthMethod         string   `json:"token_endpoint_auth_method,omitempty"`
-	TLSClientAuthSubjectDN          string   `json:"tls_client_auth_subject_dn,omitempty"`
-	TLSClientAuthSANDNS             string   `json:"tls_client_auth_san_dns,omitempty"`
-	TLSClientAuthSANURI             string   `json:"tls_client_auth_san_uri,omitempty"`
-	TLSClientAuthSANIP              string   `json:"tls_client_auth_san_ip,omitempty"`
-	TLSClientAuthSANEmail           string   `json:"tls_client_auth_san_email,omitempty"`
-	TLSClientCertificateThumbprints []string `json:"tls_client_certificate_thumbprints,omitempty"`
-	TLSCertificateBoundAccessTokens bool     `json:"tls_client_certificate_bound_access_tokens,omitempty"`
-	AuthorizationDetailTypes        []string `json:"authorization_details_types,omitempty"`
-	RequiredAMR                     []string `json:"required_amr,omitempty"`
-	BackchannelTokenDeliveryMode    string   `json:"backchannel_token_delivery_mode,omitempty"` // poll | ping | push
-	BackchannelUserCode             bool     `json:"backchannel_user_code,omitempty"`
-	FAPICIBA                        bool     `json:"fapi_ciba,omitempty"`
+	Scopes                            []string `json:"scopes"`
+	ScopesString                      string   `json:"scopes_string,omitempty"` // alternative: space-delimited
+	AccessTokenFormat                 string   `json:"access_token_format,omitempty"`
+	AccessTokenAudiences              []string `json:"access_token_audiences,omitempty"`
+	Resources                         []string `json:"resources,omitempty"`
+	TokenEndpointAuthMethod           string   `json:"token_endpoint_auth_method,omitempty"`
+	TLSClientAuthSubjectDN            string   `json:"tls_client_auth_subject_dn,omitempty"`
+	TLSClientAuthSANDNS               string   `json:"tls_client_auth_san_dns,omitempty"`
+	TLSClientAuthSANURI               string   `json:"tls_client_auth_san_uri,omitempty"`
+	TLSClientAuthSANIP                string   `json:"tls_client_auth_san_ip,omitempty"`
+	TLSClientAuthSANEmail             string   `json:"tls_client_auth_san_email,omitempty"`
+	TLSClientCertificateThumbprints   []string `json:"tls_client_certificate_thumbprints,omitempty"`
+	TLSCertificateBoundAccessTokens   bool     `json:"tls_client_certificate_bound_access_tokens,omitempty"`
+	AuthorizationDetailTypes          []string `json:"authorization_details_types,omitempty"`
+	RequiredAMR                       []string `json:"required_amr,omitempty"`
+	BackchannelTokenDeliveryMode      string   `json:"backchannel_token_delivery_mode,omitempty"` // poll | ping | push
+	BackchannelUserCode               bool     `json:"backchannel_user_code,omitempty"`
+	FAPICIBA                          bool     `json:"fapi_ciba,omitempty"`
 }
 
-// LoadClientStore reads a JSON clients file into an in-memory ClientStore.
+// LoadClientStore reads and validates a JSON [ClientsFile] from path and
+// returns a populated in-memory [*memory.ClientStore]. Returns an error if the
+// file cannot be read, contains no clients, has duplicate client_id values, or
+// violates client metadata invariants (such as RFC 8252 native-client rules).
 func LoadClientStore(path string) (*memory.ClientStore, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -63,7 +94,9 @@ func LoadClientStore(path string) (*memory.ClientStore, error) {
 	return BuildClientStore(file.Clients, "clients")
 }
 
-// BuildClientStore registers ClientEntry values into a new in-memory store.
+// BuildClientStore validates and registers entries into a new in-memory
+// [*memory.ClientStore], prefixing any validation errors with label. Duplicate
+// client_id values are rejected to prevent ambiguous client authentication.
 func BuildClientStore(entries []ClientEntry, label string) (*memory.ClientStore, error) {
 	if len(entries) == 0 {
 		return nil, fmt.Errorf("%s: at least one client is required", label)
@@ -154,32 +187,32 @@ func (e *ClientEntry) toClient() (*oauth2.Client, error) {
 		return nil, err
 	}
 	return &oauth2.Client{
-		ID:                              e.ClientID,
-		SecretHash:                      secretHash,
-		Type:                            ctype,
-		ApplicationType:                 appType,
-		RedirectURIs:                          append([]string(nil), e.RedirectURIs...),
-		PostLogoutRedirectURIs:                append([]string(nil), e.PostLogoutRedirectURIs...),
-		FrontChannelLogoutURI:                 frontChannelURI,
-		FrontChannelLogoutSessionRequired:     e.FrontChannelLogoutSessionRequired,
-		GrantTypes:                            grants,
-		Scopes:                          scope,
-		AccessTokenFormat:               format,
-		AccessTokenAudiences:            append([]string(nil), e.AccessTokenAudiences...),
-		Resources:                       append([]string(nil), e.Resources...),
-		TokenEndpointAuthMethod:         authMethod,
-		TLSClientAuthSubjectDN:          e.TLSClientAuthSubjectDN,
-		TLSClientAuthSANDNS:             e.TLSClientAuthSANDNS,
-		TLSClientAuthSANURI:             e.TLSClientAuthSANURI,
-		TLSClientAuthSANIP:              e.TLSClientAuthSANIP,
-		TLSClientAuthSANEmail:           e.TLSClientAuthSANEmail,
-		TLSClientCertificateThumbprints: append([]string(nil), e.TLSClientCertificateThumbprints...),
-		TLSCertificateBoundAccessTokens: e.TLSCertificateBoundAccessTokens,
-		AuthorizationDetailTypes:        append([]string(nil), e.AuthorizationDetailTypes...),
-		RequiredAMR:                     oauth2.NormalizeAMR(e.RequiredAMR),
-		BackchannelTokenDeliveryMode:    deliveryMode,
-		BackchannelUserCode:             e.BackchannelUserCode,
-		FAPICIBA:                        e.FAPICIBA,
+		ID:                                e.ClientID,
+		SecretHash:                        secretHash,
+		Type:                              ctype,
+		ApplicationType:                   appType,
+		RedirectURIs:                      append([]string(nil), e.RedirectURIs...),
+		PostLogoutRedirectURIs:            append([]string(nil), e.PostLogoutRedirectURIs...),
+		FrontChannelLogoutURI:             frontChannelURI,
+		FrontChannelLogoutSessionRequired: e.FrontChannelLogoutSessionRequired,
+		GrantTypes:                        grants,
+		Scopes:                            scope,
+		AccessTokenFormat:                 format,
+		AccessTokenAudiences:              append([]string(nil), e.AccessTokenAudiences...),
+		Resources:                         append([]string(nil), e.Resources...),
+		TokenEndpointAuthMethod:           authMethod,
+		TLSClientAuthSubjectDN:            e.TLSClientAuthSubjectDN,
+		TLSClientAuthSANDNS:               e.TLSClientAuthSANDNS,
+		TLSClientAuthSANURI:               e.TLSClientAuthSANURI,
+		TLSClientAuthSANIP:                e.TLSClientAuthSANIP,
+		TLSClientAuthSANEmail:             e.TLSClientAuthSANEmail,
+		TLSClientCertificateThumbprints:   append([]string(nil), e.TLSClientCertificateThumbprints...),
+		TLSCertificateBoundAccessTokens:   e.TLSCertificateBoundAccessTokens,
+		AuthorizationDetailTypes:          append([]string(nil), e.AuthorizationDetailTypes...),
+		RequiredAMR:                       oauth2.NormalizeAMR(e.RequiredAMR),
+		BackchannelTokenDeliveryMode:      deliveryMode,
+		BackchannelUserCode:               e.BackchannelUserCode,
+		FAPICIBA:                          e.FAPICIBA,
 	}, nil
 }
 

@@ -7,7 +7,14 @@ import (
 	"strings"
 )
 
-// Compact is a parsed JWE in compact serialization (RFC 7516 section 3.1 / 7.1).
+// Compact is a parsed JWE in Compact Serialization
+// (RFC 7516 sections 3.1 and 7.1, https://www.rfc-editor.org/rfc/rfc7516#section-3.1).
+//
+// Compact Serialization concatenates five base64url-encoded segments separated
+// by '.' characters: Protected Header, Encrypted Key, Initialization Vector,
+// Ciphertext, and Authentication Tag. Raw* fields preserve the original
+// base64url segments so the exact RawHeader bytes can be used as AEAD AAD
+// during decryption.
 type Compact struct {
 	Header       Header
 	EncryptedKey []byte
@@ -22,7 +29,12 @@ type Compact struct {
 	RawTag          string
 }
 
-// LooksLikeCompact reports whether s has five dot-separated segments (JWE shape).
+// LooksLikeCompact reports whether s has five dot-separated segments, the
+// structural shape of a JWE Compact Serialization token (RFC 7516 section 9,
+// https://www.rfc-editor.org/rfc/rfc7516#section-9).
+//
+// This is a fast structural check only; it does not validate base64url encoding
+// or header JSON.
 func LooksLikeCompact(s string) bool {
 	if s == "" {
 		return false
@@ -30,7 +42,14 @@ func LooksLikeCompact(s string) bool {
 	return strings.Count(s, ".") == 4
 }
 
-// ParseCompact decodes a compact JWE without decrypting.
+// ParseCompact decodes a JWE Compact Serialization token without decrypting
+// or authenticating its ciphertext (RFC 7516 section 7.1,
+// https://www.rfc-editor.org/rfc/rfc7516#section-7.1).
+//
+// Callers MUST NOT trust any unverified header parameters or ciphertext until
+// [Decrypt] succeeds. Returns [ErrMalformed] if the token does not have five
+// valid base64url segments, or [ErrInvalidHeader] if the protected header JSON
+// is invalid or missing required "alg"/"enc" fields.
 func ParseCompact(token string) (*Compact, error) {
 	if token == "" {
 		return nil, fmt.Errorf("%w: empty string", ErrMalformed)
@@ -77,7 +96,9 @@ func ParseCompact(token string) (*Compact, error) {
 	}, nil
 }
 
-// String reassembles the compact serialization.
+// String reassembles the five-part JWE Compact Serialization from the Raw*
+// fields (RFC 7516 section 7.1, https://www.rfc-editor.org/rfc/rfc7516#section-7.1).
+// Returns "" if c is nil.
 func (c *Compact) String() string {
 	if c == nil {
 		return ""

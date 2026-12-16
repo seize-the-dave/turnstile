@@ -2,6 +2,7 @@ package bearer_test
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -126,3 +127,27 @@ func TestResourceMetadataWWWAuthenticate(t *testing.T) {
 type clockFunc func() time.Time
 
 func (c clockFunc) Now() time.Time { return c() }
+
+func ExampleTokenFromRequest() {
+	req := httptest.NewRequest(http.MethodGet, "https://rs.example/api", nil)
+	req.Header.Set("Authorization", "Bearer eyJhbGciOiJSUzI1NiJ9.payload.sig")
+	tok, err := bearer.TokenFromRequest(req)
+	if err != nil {
+		fmt.Println("error:", err)
+		return
+	}
+	fmt.Println(tok)
+	// Output: eyJhbGciOiJSUzI1NiJ9.payload.sig
+}
+
+func ExampleStepUpChallenge() {
+	maxAge := 5
+	ch := bearer.StepUpChallenge(
+		"api",
+		"A different authentication level is required",
+		"urn:mace:incommon:iap:silver",
+		&maxAge,
+	)
+	fmt.Println(ch.WWWAuthenticate())
+	// Output: Bearer realm="api", error="insufficient_user_authentication", error_description="A different authentication level is required", acr_values="urn:mace:incommon:iap:silver", max_age="5"
+}

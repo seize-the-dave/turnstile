@@ -8,6 +8,15 @@ import (
 	"go-auth/internal/oauth2"
 )
 
+// handleLogout handles GET/POST /logout per OpenID Connect RP-Initiated Logout
+// 1.0 section 2 (https://openid.net/specs/openid-connect-rpinitiated-1_0.html#RPLogout)
+// and OpenID Connect Front-Channel Logout 1.0 section 2
+// (https://openid.net/specs/openid-connect-frontchannel-1_0.html#RPLogout).
+//
+// When relying parties with registered frontchannel_logout_uri values are
+// active on the session, handleLogout returns an HTML page with hidden iframes
+// targeting each RP before redirecting to post_logout_redirect_uri; otherwise
+// it redirects directly or responds 200 OK with Cache-Control: no-store.
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	inst, ok := IssuerInstanceFromContext(r.Context())
 	if !ok {

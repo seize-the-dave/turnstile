@@ -5,10 +5,23 @@ import (
 	"fmt"
 )
 
-// AlgorithmNone is the unsecured JWS algorithm (RFC 7515 section 3.6 / RFC 7518).
+// AlgorithmNone is the JOSE "alg" value for an Unsecured JWS that provides no
+// cryptographic integrity protection (RFC 7515 section 3.6; RFC 7518 section 3.6,
+// https://www.rfc-editor.org/rfc/rfc7518#section-3.6).
+//
+// RFC 7518 section 3.6:
+//
+//	"Implementations MUST NOT accept Unsecured JWSs by default."
 const AlgorithmNone = "none"
 
-// Header is a JWS Protected Header (RFC 7515 section 4).
+// Header is a JWS Protected Header (RFC 7515 section 4,
+// https://www.rfc-editor.org/rfc/rfc7515#section-4).
+//
+// RFC 7515 section 4.1.1 requires "alg" to be present:
+//
+//	"The \"alg\" value is a case-sensitive ASCII string containing a
+//	StringOrURI value. This Header Parameter MUST be present and MUST be
+//	understood and processed by implementations."
 type Header struct {
 	Algorithm string         `json:"alg"`
 	Type      string         `json:"typ,omitempty"`
@@ -16,7 +29,9 @@ type Header struct {
 	Extra     map[string]any `json:"-"`
 }
 
-// MarshalJSON encodes the protected header including Extra parameters.
+// MarshalJSON encodes the JWS Protected Header as a JSON object, including any
+// Extra parameters without overwriting registered struct fields
+// (RFC 7515 section 4).
 func (h Header) MarshalJSON() ([]byte, error) {
 	m := make(map[string]any, 3+len(h.Extra))
 	m["alg"] = h.Algorithm
@@ -35,7 +50,12 @@ func (h Header) MarshalJSON() ([]byte, error) {
 	return json.Marshal(m)
 }
 
-// UnmarshalJSON decodes a protected header into known fields and Extra.
+// UnmarshalJSON decodes a JWS Protected Header JSON object into known fields
+// and Extra (RFC 7515 section 4).
+//
+// Returns [ErrInvalidHeader] if data is not valid JSON, any registered field
+// has the wrong type, or the required "alg" parameter is missing
+// (RFC 7515 section 4.1.1).
 func (h *Header) UnmarshalJSON(data []byte) error {
 	var m map[string]json.RawMessage
 	if err := json.Unmarshal(data, &m); err != nil {

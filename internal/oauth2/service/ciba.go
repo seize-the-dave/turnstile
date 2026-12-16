@@ -13,39 +13,82 @@ import (
 	"go.opentelemetry.io/otel/codes"
 )
 
-// CIBAService handles OpenID Client-Initiated Backchannel Authentication (poll mode).
+// CIBAService handles OpenID Connect Client-Initiated Backchannel
+// Authentication (CIBA) Core 1.0 backchannel authentication requests in poll
+// delivery mode
+// (https://openid.net/specs/openid-client-initiated-backchannel-authentication-core-1_0.html#rfc.section.7.1)
+// and optional FAPI-CIBA signed request object enforcement.
+//
+// Invariants:
+//   - Clients, CIBA, Generator, Auth, and Clock must be non-nil before calling
+//     methods on CIBAService.
+//   - Struct fields are read-only after initialization.
+//
+// Concurrency: CIBAService is safe for concurrent use by multiple goroutines,
+// provided the injected stores and authenticator are concurrency-safe.
 type CIBAService struct {
-	Clients    oauth2.ClientStore
-	CIBA       oauth2.CIBAStore
-	Generator  oauth2.TokenGenerator
-	Auth       oauth2.ResourceOwnerAuthenticator
+	// Clients resolves and authenticates CIBA clients.
+	Clients oauth2.ClientStore
+	// CIBA persists pending auth_req_id records and approval state.
+	CIBA oauth2.CIBAStore
+	// Generator produces high-entropy auth_req_id values.
+	Generator oauth2.TokenGenerator
+	// Auth authenticates the end-user during out-of-band approval.
+	Auth oauth2.ResourceOwnerAuthenticator
+	// Assertions verifies RFC 7521/7522/7523 client_assertion credentials.
 	Assertions *oauth2.AssertionRegistry
-	Clock      oauth2.Clock
-	Config     oauth2.ServerConfig
-	Issuer     string
+	// Clock supplies the current time for request object and auth_req_id expiry.
+	Clock oauth2.Clock
+	// Config supplies CIBAAuthReqTTL, CIBAPollInterval, and FAPICIBA flags.
+	Config oauth2.ServerConfig
+	// Issuer is the canonical issuer identifier used as expected aud for signed
+	// CIBA request objects and client assertions.
+	Issuer string
+	// Instrument optionally attaches OpenTelemetry tracing.
 	Instrument *telemetry.Instrumentation
 }
 
-// CIBARequest is a backchannel authentication request (OpenID CIBA Core §7.1).
+// CIBARequest holds parameters and client credentials for a CIBA Backchannel
+// Authentication Request (OpenID Connect CIBA Core 1.0 section 7.1,
+// https://openid.net/specs/openid-client-initiated-backchannel-authentication-core-1_0.html#rfc.section.7.1).
 type CIBARequest struct {
-	ClientID            string
-	ClientSecret        string
-	ClientAssertion     string
+	// ClientID identifies the requesting client.
+	ClientID string
+	// ClientSecret is the optional form-body client secret.
+	ClientSecret string
+	// ClientAssertion is an optional RFC 7521 client authentication assertion.
+	ClientAssertion string
+	// ClientAssertionType identifies the format of ClientAssertion.
 	ClientAssertionType string
-	ClientCertificate   *x509.Certificate
-	Request             string
-	Scope               oauth2.Scope
-	LoginHint           string
-	IDTokenHint         string
-	LoginHintToken      string
-	BindingMessage      string
-	UserCode            string
-	RequestedExpiry     int
-	Resources           []string
-	Nonce               string
+	// ClientCertificate is the optional TLS client certificate for RFC 8705 mTLS.
+	ClientCertificate *x509.Certificate
+	// Request is an optional signed JAR/CIBA request object JWT (required in FAPI-CIBA).
+	Request string
+	// Scope lists the requested OAuth 2.0 / OIDC scopes.
+	Scope oauth2.Scope
+	// LoginHint identifies the end-user to authenticate (CIBA Core section 7.1).
+	LoginHint string
+	// IDTokenHint is accepted in the request schema but currently rejected in favor of LoginHint.
+	IDTokenHint string
+	// LoginHintToken is accepted in the request schema but currently rejected in favor of LoginHint.
+	LoginHintToken string
+	// BindingMessage is a human-readable message shown on both consumption and authentication devices.
+	BindingMessage string
+	// UserCode is an optional end-user secret code when backchannel_user_code_parameter is enabled.
+	UserCode string
+	// RequestedExpiry optionally requests a shorter auth_req_id lifetime in seconds.
+	RequestedExpiry int
+	// Resources lists optional RFC 8707 resource indicators.
+	Resources []string
+	// Nonce binds an issued ID Token to the client session.
+	Nonce string
 }
 
-// RequestBackchannelAuth starts a CIBA authentication (poll delivery).
+// RequestBackchannelAuth authenticates the client, enforces poll delivery mode
+// and optional FAPI-CIBA signed request requirements, validates login_hint,
+// scope, and resources, and issues an auth_req_id (OpenID Connect CIBA Core 1.0
+// sections 7.1 through 7.3,
+// https://openid.net/specs/openid-client-initiated-backchannel-authentication-core-1_0.html#rfc.section.7.1).
 func (s *CIBAService) RequestBackchannelAuth(ctx context.Context, req CIBARequest, basicID, basicSecret string) (*oauth2.CIBAAuthenticationResponse, error) {
 	tr := s.tracer()
 	ctx, span := tr.Start(ctx, "CIBAService.RequestBackchannelAuth")
@@ -68,6 +111,8 @@ func (s *CIBAService) RequestBackchannelAuth(ctx context.Context, req CIBAReques
 		recordSpanError(span, err)
 		return nil, err
 	}
+	// FAPI-CIBA profile: require confidential/asymmetric client authentication
+	// and a signed request object JWT (paraphrase).
 	fapiMode := s.Config.FAPICIBA || client.FAPICIBA
 	if fapiMode {
 		if err := oauth2.ValidateFAPICIBAClient(client); err != nil {
@@ -184,7 +229,12 @@ func (s *CIBAService) RequestBackchannelAuth(ctx context.Context, req CIBAReques
 	}, nil
 }
 
-// VerifyAuthReq completes end-user authentication/consent for a pending CIBA request (demo AS UI).
+// VerifyAuthReq completes end-user authentication and consent for a pending
+// CIBA auth_req_id (OpenID Connect CIBA Core 1.0 section 9,
+// https://openid.net/specs/openid-client-initiated-backchannel-authentication-core-1_0.html#rfc.section.9).
+//
+// Rejects expired or already-consumed requests with expired_token and enforces
+// optional per-client RFC 8176 required_amr policy before approving.
 func (s *CIBAService) VerifyAuthReq(ctx context.Context, authReqID string) error {
 	tr := s.tracer()
 	ctx, span := tr.Start(ctx, "CIBAService.VerifyAuthReq")

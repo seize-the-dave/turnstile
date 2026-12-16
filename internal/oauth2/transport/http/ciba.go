@@ -10,6 +10,14 @@ import (
 	"go-auth/internal/oauth2/service"
 )
 
+// handleBackchannelAuthentication handles POST /bc_authorize per OpenID
+// Connect Client-Initiated Backchannel Authentication (CIBA) Core 1.0 section 7
+// (https://openid.net/specs/openid-client-initiated-backchannel-authentication-core-1_0.html#rfc.section.7).
+//
+// Requests must be application/x-www-form-urlencoded, authenticate the client
+// (Basic, form, JWT/SAML assertion, or mTLS), and receive a JSON response with
+// Cache-Control: no-store containing auth_req_id, expires_in, and interval
+// (paraphrase).
 func (s *Server) handleBackchannelAuthentication(w http.ResponseWriter, r *http.Request) {
 	inst, ok := IssuerInstanceFromContext(r.Context())
 	if !ok {
@@ -67,6 +75,9 @@ func (s *Server) handleBackchannelAuthentication(w http.ResponseWriter, r *http.
 	_ = writeJSON(w, cibaAuthenticationResponseJSON(resp))
 }
 
+// handleCIBAVerification serves the demo out-of-band approval form at
+// GET/POST /ciba so integrators can approve pending CIBA auth_req_id requests
+// without a separate authentication device (see ARCHITECTURE.md).
 func (s *Server) handleCIBAVerification(w http.ResponseWriter, r *http.Request) {
 	inst, ok := IssuerInstanceFromContext(r.Context())
 	if !ok {

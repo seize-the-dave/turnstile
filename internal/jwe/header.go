@@ -5,7 +5,20 @@ import (
 	"fmt"
 )
 
-// Header is a JWE Protected Header (RFC 7516 section 4).
+// Header is a JWE Protected Header (RFC 7516 section 4,
+// https://www.rfc-editor.org/rfc/rfc7516#section-4).
+//
+// In JWE Compact Serialization, all header parameters live in the single
+// protected header and are integrity-protected as AEAD AAD. Both Algorithm
+// ("alg", RFC 7516 section 4.1.1) and Encryption ("enc", RFC 7516 section 4.1.2)
+// are mandatory:
+//
+//	"This algorithm MUST be an AEAD algorithm with a specified key length."
+//	"This Header Parameter MUST be present and MUST be understood and
+//	processed by implementations."
+//
+// The "zip" compression header parameter (RFC 7516 section 4.1.3) is
+// intentionally not modeled or executed per RFC 8725 section 3.6.
 type Header struct {
 	Algorithm   string         `json:"alg"`
 	Encryption  string         `json:"enc"`
@@ -15,7 +28,9 @@ type Header struct {
 	Extra       map[string]any `json:"-"`
 }
 
-// MarshalJSON encodes the protected header including Extra parameters.
+// MarshalJSON encodes the JWE Protected Header as a JSON object, merging
+// Extra parameters without overwriting registered struct fields
+// (RFC 7516 section 4).
 func (h Header) MarshalJSON() ([]byte, error) {
 	m := make(map[string]any, 5+len(h.Extra))
 	m["alg"] = h.Algorithm
@@ -38,7 +53,11 @@ func (h Header) MarshalJSON() ([]byte, error) {
 	return json.Marshal(m)
 }
 
-// UnmarshalJSON decodes a protected header into known fields and Extra.
+// UnmarshalJSON decodes a JWE Protected Header JSON object into known fields
+// and Extra (RFC 7516 section 4).
+//
+// Returns [ErrInvalidHeader] if data is not valid JSON, any registered field
+// has the wrong type, or either "alg" or "enc" is missing.
 func (h *Header) UnmarshalJSON(data []byte) error {
 	var m map[string]json.RawMessage
 	if err := json.Unmarshal(data, &m); err != nil {

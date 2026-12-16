@@ -1,3 +1,57 @@
+// Package service implements the OAuth 2.0 and OpenID Connect authorization
+// server use cases (see ARCHITECTURE.md).
+//
+// Specifications implemented:
+//   - RFC 6749: The OAuth 2.0 Authorization Framework
+//     (https://www.rfc-editor.org/rfc/rfc6749)
+//   - RFC 7009: OAuth 2.0 Token Revocation
+//     (https://www.rfc-editor.org/rfc/rfc7009)
+//   - RFC 7521 / RFC 7522 / RFC 7523: Assertion Framework, SAML 2.0, and JWT
+//     Bearer Profiles (https://www.rfc-editor.org/rfc/rfc7521,
+//     https://www.rfc-editor.org/rfc/rfc7522, https://www.rfc-editor.org/rfc/rfc7523)
+//   - RFC 7591 / RFC 7592: Dynamic Client Registration and Management
+//     (https://www.rfc-editor.org/rfc/rfc7591, https://www.rfc-editor.org/rfc/rfc7592)
+//   - RFC 7636: Proof Key for Code Exchange (PKCE)
+//     (https://www.rfc-editor.org/rfc/rfc7636)
+//   - RFC 7662: OAuth 2.0 Token Introspection
+//     (https://www.rfc-editor.org/rfc/rfc7662)
+//   - RFC 8176: Authentication Method Reference Values
+//     (https://www.rfc-editor.org/rfc/rfc8176)
+//   - RFC 8252: OAuth 2.0 for Native Apps
+//     (https://www.rfc-editor.org/rfc/rfc8252)
+//   - RFC 8628: OAuth 2.0 Device Authorization Grant
+//     (https://www.rfc-editor.org/rfc/rfc8628)
+//   - RFC 8693: OAuth 2.0 Token Exchange
+//     (https://www.rfc-editor.org/rfc/rfc8693)
+//   - RFC 8705: Mutual-TLS Client Authentication and Certificate-Bound Access Tokens
+//     (https://www.rfc-editor.org/rfc/rfc8705)
+//   - RFC 8707: Resource Indicators for OAuth 2.0
+//     (https://www.rfc-editor.org/rfc/rfc8707)
+//   - RFC 9068: JSON Web Token (JWT) Profile for OAuth 2.0 Access Tokens
+//     (https://www.rfc-editor.org/rfc/rfc9068)
+//   - RFC 9101: OAuth 2.0 JWT-Secured Authorization Request (JAR)
+//     (https://www.rfc-editor.org/rfc/rfc9101)
+//   - RFC 9126: OAuth 2.0 Pushed Authorization Requests (PAR)
+//     (https://www.rfc-editor.org/rfc/rfc9126)
+//   - RFC 9396: OAuth 2.0 Rich Authorization Requests (RAR)
+//     (https://www.rfc-editor.org/rfc/rfc9396)
+//   - RFC 9449: OAuth 2.0 Demonstrating Proof of Possession (DPoP)
+//     (https://www.rfc-editor.org/rfc/rfc9449)
+//   - RFC 9470: OAuth 2.0 Step Up Authentication Challenge Protocol
+//     (https://www.rfc-editor.org/rfc/rfc9470)
+//   - RFC 9700: Best Current Practice for OAuth 2.0 Security
+//     (https://www.rfc-editor.org/rfc/rfc9700)
+//   - RFC 10070: Updating Audience Values for OAuth 2.0 Client Assertion
+//     Authentication and Assertion-based Authorization Grants
+//     (https://www.rfc-editor.org/rfc/rfc10070)
+//   - OpenID Connect Core 1.0
+//     (https://openid.net/specs/openid-connect-core-1_0.html)
+//   - OpenID Connect RP-Initiated Logout 1.0
+//     (https://openid.net/specs/openid-connect-rpinitiated-1_0.html)
+//   - OpenID Connect Front-Channel Logout 1.0
+//     (https://openid.net/specs/openid-connect-frontchannel-1_0.html)
+//   - OpenID Connect Client-Initiated Backchannel Authentication (CIBA) Flow Core 1.0
+//     (https://openid.net/specs/openid-client-initiated-backchannel-authentication-core-1_0.html)
 package service
 
 import (
@@ -10,28 +64,68 @@ import (
 	"go.opentelemetry.io/otel/codes"
 )
 
-// AuthorizeService handles the authorization endpoint (RFC 6749 section 4.1).
+// AuthorizeService handles the OAuth 2.0 authorization endpoint (RFC 6749
+// section 3.1, https://www.rfc-editor.org/rfc/rfc6749#section-3.1) for the
+// authorization code grant (RFC 6749 section 4.1,
+// https://www.rfc-editor.org/rfc/rfc6749#section-4.1), including PKCE
+// (RFC 7636), JAR (RFC 9101), PAR (RFC 9126), Resource Indicators (RFC 8707),
+// RAR (RFC 9396), AMR policy (RFC 8176), and Step-Up Authentication (RFC 9470).
+//
+// Invariants:
+//   - Clients, Codes, Tokens, Auth, and Clock must be non-nil before calling
+//     Authorize.
+//   - Struct fields are read-only after initialization.
+//
+// Concurrency: AuthorizeService is safe for concurrent use by multiple
+// goroutines, provided the injected stores and authenticator are
+// concurrency-safe.
 type AuthorizeService struct {
-	Clients    oauth2.ClientStore
-	Codes      oauth2.CodeStore
-	PAR        oauth2.PARStore
-	Sessions   oauth2.SessionStore
-	Tokens     oauth2.TokenGenerator
-	Auth       oauth2.ResourceOwnerAuthenticator
-	Clock      oauth2.Clock
-	Config     oauth2.ServerConfig
+	// Clients resolves registered OAuth 2.0 clients and validates their
+	// redirect URIs, grants, scopes, resources, and policies.
+	Clients oauth2.ClientStore
+	// Codes persists short-lived, single-use authorization codes
+	// (RFC 6749 section 4.1.2, https://www.rfc-editor.org/rfc/rfc6749#section-4.1.2).
+	Codes oauth2.CodeStore
+	// PAR resolves and consumes single-use RFC 9126 request_uri values.
+	// Optional; when nil, request_uri requests are rejected.
+	PAR oauth2.PARStore
+	// Sessions tracks OP sessions for OpenID Connect Front-Channel Logout
+	// (https://openid.net/specs/openid-connect-frontchannel-1_0.html). Optional.
+	Sessions oauth2.SessionStore
+	// Tokens generates high-entropy authorization codes.
+	Tokens oauth2.TokenGenerator
+	// Auth authenticates the resource owner and obtains consent.
+	Auth oauth2.ResourceOwnerAuthenticator
+	// Clock supplies the current time for code expiration and max_age checks.
+	Clock oauth2.Clock
+	// Config supplies authorization code TTL and server policy settings.
+	Config oauth2.ServerConfig
+	// Instrument optionally attaches OpenTelemetry tracing.
 	Instrument *telemetry.Instrumentation
-	// Issuer is used as JAR request-object audience (RFC 9101).
+	// Issuer is the authorization server's canonical issuer identifier used as
+	// the expected aud when validating RFC 9101 JAR request objects
+	// (https://www.rfc-editor.org/rfc/rfc9101#section-4).
 	Issuer string
 }
 
-// Authorize validates the request, authenticates the resource owner, and issues an authorization code.
+// Authorize validates an authorization request (expanding JAR request objects
+// or PAR request_uri values when present), authenticates the resource owner,
+// enforces PKCE, AMR, and RFC 9470 step-up requirements, and issues a
+// short-lived single-use authorization code (RFC 6749 section 4.1.1 / 4.1.2,
+// https://www.rfc-editor.org/rfc/rfc6749#section-4.1.1).
+//
+// Only response_type=code is accepted; the implicit grant is intentionally
+// unsupported per RFC 9700 section 2.1.2
+// (https://www.rfc-editor.org/rfc/rfc9700#section-2.1.2, see ARCHITECTURE.md).
 func (s *AuthorizeService) Authorize(ctx context.Context, req oauth2.AuthorizeRequest) (*oauth2.AuthorizeResult, error) {
 	tr := s.tracer()
 	ctx, span := tr.Start(ctx, "AuthorizeService.Authorize")
 	defer span.End()
 	span.SetAttributes(attribute.String("client_id", req.ClientID))
 
+	// RFC 9101 section 5 (https://www.rfc-editor.org/rfc/rfc9101#section-5):
+	// request and request_uri are mutually exclusive in an authorization request
+	// (paraphrase).
 	if req.Request != "" && req.RequestURI != "" {
 		err := oauth2.NewError(oauth2.ErrInvalidRequest, "request and request_uri must not both be present")
 		recordSpanError(span, err)
@@ -77,6 +171,11 @@ func (s *AuthorizeService) Authorize(ctx context.Context, req oauth2.AuthorizeRe
 		recordSpanError(span, err)
 		return nil, oauth2.NewError(oauth2.ErrInvalidClient, "unknown client")
 	}
+	// RFC 6749 section 3.1.2.3 / RFC 9700 section 4.1
+	// (https://www.rfc-editor.org/rfc/rfc6749#section-3.1.2.3): validate the
+	// redirect_uri against registered values (exact match, with the RFC 8252
+	// section 7.3 loopback port exception) before issuing a code or redirecting
+	// (paraphrase).
 	if !client.AllowsRedirectURI(req.RedirectURI) {
 		err := oauth2.NewError(oauth2.ErrInvalidRequest, "invalid redirect_uri")
 		recordSpanError(span, err)
@@ -108,6 +207,10 @@ func (s *AuthorizeService) Authorize(ctx context.Context, req oauth2.AuthorizeRe
 		return nil, err
 	}
 
+	// RFC 7636 section 4.3 (https://www.rfc-editor.org/rfc/rfc7636#section-4.3)
+	// and RFC 8252 section 8.1 (https://www.rfc-editor.org/rfc/rfc8252#section-8.1):
+	// public clients must present a PKCE code_challenge, and native/web clients
+	// must use S256 per RFC 9700 section 2.1.1 (paraphrase).
 	pkce, err := oauth2.ParsePKCERequest(req.CodeChallenge, req.CodeChallengeMethod)
 	if err != nil {
 		recordSpanError(span, err)
@@ -150,6 +253,8 @@ func (s *AuthorizeService) Authorize(ctx context.Context, req oauth2.AuthorizeRe
 		recordSpanError(span, err)
 		return nil, err
 	}
+	// RFC 8176 (https://www.rfc-editor.org/rfc/rfc8176): enforce optional
+	// per-client required_amr authentication method policy.
 	amr := oauth2.NormalizeAMR(authResult.AMR)
 	if !oauth2.AMRSatisfies(amr, client.RequiredAMR) {
 		err := oauth2.NewError(oauth2.ErrAccessDenied, "authentication methods do not satisfy required_amr")
@@ -161,6 +266,14 @@ func (s *AuthorizeService) Authorize(ctx context.Context, req oauth2.AuthorizeRe
 	if authTime.IsZero() {
 		authTime = now
 	}
+	// RFC 9470 section 5 (https://www.rfc-editor.org/rfc/rfc9470#section-5):
+	//
+	//	"That is, the requested acr value is included in the access token if
+	//	the authentication operation successfully met its requirements;
+	//	otherwise, the authorization request fails and returns an
+	//	unmet_authentication_requirements error as defined in [OIDCUAR]."
+	//
+	// Enforce both max_age freshness (OIDC Core section 3.1.2.1) and acr_values.
 	if !oauth2.AuthAgeOK(authTime, now, req.MaxAge, req.MaxAgeSet) {
 		err := oauth2.NewError(oauth2.ErrUnmetAuthenticationRequirements, "authentication is too old for max_age")
 		recordSpanError(span, err)
@@ -219,6 +332,9 @@ func (s *AuthorizeService) Authorize(ctx context.Context, req oauth2.AuthorizeRe
 	return &oauth2.AuthorizeResult{Code: code, State: req.State}, nil
 }
 
+// expandRequestObject verifies an RFC 9101 JAR signed request JWT against the
+// client's registered JWKS and merges its claims with outer query parameters
+// (https://www.rfc-editor.org/rfc/rfc9101#section-6).
 func (s *AuthorizeService) expandRequestObject(ctx context.Context, req oauth2.AuthorizeRequest) (oauth2.AuthorizeRequest, error) {
 	if req.ClientID == "" {
 		return oauth2.AuthorizeRequest{}, oauth2.NewError(oauth2.ErrInvalidRequest, "client_id is required")
@@ -234,11 +350,22 @@ func (s *AuthorizeService) expandRequestObject(ctx context.Context, req oauth2.A
 	return oauth2.MergeJARRequest(req, fromJWT)
 }
 
+// expandRequestURI consumes a single-use RFC 9126 PAR request_uri and verifies
+// client ownership (https://www.rfc-editor.org/rfc/rfc9126#section-4).
+//
+// RFC 9126 section 4:
+//
+//	"Authorization servers SHOULD treat "request_uri" values as one-time
+//	use but MAY allow for duplicate requests due to a user
+//	reloading/refreshing their user agent. An expired "request_uri" MUST
+//	be rejected as invalid."
 func (s *AuthorizeService) expandRequestURI(ctx context.Context, req oauth2.AuthorizeRequest) (oauth2.AuthorizeRequest, error) {
 	if s.PAR == nil {
 		return oauth2.AuthorizeRequest{}, oauth2.NewError(oauth2.ErrInvalidRequest, "request_uri is not supported")
 	}
-	// RFC 9126: authorize redirect carries client_id + request_uri (not a full parameter set).
+	// RFC 9126 section 4 (https://www.rfc-editor.org/rfc/rfc9126#section-4):
+	// authorize redirects using PAR carry client_id and request_uri rather than
+	// mixing extra authorization parameters (paraphrase).
 	if req.RedirectURI != "" || len(req.Scope) > 0 || req.CodeChallenge != "" || req.CodeChallengeMethod != "" || len(req.Resources) > 0 {
 		return oauth2.AuthorizeRequest{}, oauth2.NewError(oauth2.ErrInvalidRequest, "authorization parameters must not be mixed with request_uri")
 	}
@@ -246,6 +373,8 @@ func (s *AuthorizeService) expandRequestURI(ctx context.Context, req oauth2.Auth
 	if err != nil {
 		return oauth2.AuthorizeRequest{}, err
 	}
+	// RFC 9126 section 4 (https://www.rfc-editor.org/rfc/rfc9126#section-4):
+	// ensure the request_uri was issued to the client_id presenting it (paraphrase).
 	if req.ClientID != "" && req.ClientID != rec.ClientID {
 		return oauth2.AuthorizeRequest{}, oauth2.NewError(oauth2.ErrInvalidRequest, "request_uri client mismatch")
 	}

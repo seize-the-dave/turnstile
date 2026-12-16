@@ -8,10 +8,25 @@ import (
 	"io"
 )
 
-// Content encryption algorithms (RFC 7518 section 5.3).
+// AES-GCM content encryption algorithm identifiers ("enc" header parameter,
+// RFC 7518 section 5.3, https://www.rfc-editor.org/rfc/rfc7518#section-5.3).
+//
+// RFC 7518 section 5.3:
+//
+//	"Use of an IV of size 96 bits is REQUIRED with this algorithm."
+//	"The requested size of the Authentication Tag output MUST be 128 bits,
+//	regardless of the key size."
 const (
+	// EncA128GCM identifies AES-128 in Galois/Counter Mode (16-octet CEK,
+	// RFC 7518 section 5.3).
 	EncA128GCM = "A128GCM"
+
+	// EncA192GCM identifies AES-192 in Galois/Counter Mode (24-octet CEK,
+	// RFC 7518 section 5.3).
 	EncA192GCM = "A192GCM"
+
+	// EncA256GCM identifies AES-256 in Galois/Counter Mode (32-octet CEK,
+	// RFC 7518 section 5.3).
 	EncA256GCM = "A256GCM"
 )
 
@@ -78,6 +93,7 @@ func decryptContent(enc string, cek, aad, iv, ciphertext, tag []byte) ([]byte, e
 	if err != nil {
 		return nil, fmt.Errorf("jwe: gcm: %w", err)
 	}
+	// RFC 7518 section 5.3: AES-GCM requires a 96-bit (12-byte) IV.
 	if len(iv) != gcm.NonceSize() {
 		return nil, fmt.Errorf("%w: iv length %d", ErrDecrypt, len(iv))
 	}

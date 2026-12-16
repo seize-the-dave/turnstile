@@ -10,18 +10,23 @@ import (
 	"go-auth/internal/jws"
 )
 
-// JWTBearerGrantProfile verifies JWT bearer authorization grants (RFC 7523 §2.1).
-// TrustedIssuers maps assertion "iss" values to public JWKS used for signature verification.
+// JWTBearerGrantProfile implements AssertionProfile for JWT bearer
+// authorization grants (RFC 7523 section 2.1,
+// https://www.rfc-editor.org/rfc/rfc7523#section-2.1).
+// Safe for concurrent use once TrustedIssuers and AllowedAlgs are configured.
 type JWTBearerGrantProfile struct {
+	// TrustedIssuers maps assertion "iss" values to their verifying public JWKS.
 	TrustedIssuers map[string]*jwk.Set
-	// AllowedAlgs defaults to asymmetric RS*/ES*.
+	// AllowedAlgs restricts accepted asymmetric JWS algorithms; defaults to RS*/ES*.
 	AllowedAlgs []string
 }
 
-// Type implements AssertionProfile.
+// Type returns GrantTypeJWTBearer (RFC 7523 section 2.1).
 func (p *JWTBearerGrantProfile) Type() string { return string(GrantTypeJWTBearer) }
 
-// Verify implements AssertionProfile for authorization grants.
+// Verify verifies a JWT bearer authorization grant assertion against the
+// trusted issuer's JWKS and returns normalized AssertionClaims
+// (RFC 7523 section 2.1 and section 3, https://www.rfc-editor.org/rfc/rfc7523#section-3).
 func (p *JWTBearerGrantProfile) Verify(assertion string, purpose AssertionPurpose) (AssertionClaims, error) {
 	if purpose != AssertionForGrant {
 		return AssertionClaims{}, NewError(ErrInvalidGrant, "jwt-bearer profile is for authorization grants")
@@ -47,6 +52,8 @@ func (p *JWTBearerGrantProfile) verifyJWT(assertion string, failCode ErrorCode) 
 		return AssertionClaims{}, NewError(failCode, "untrusted assertion issuer")
 	}
 
+	// RFC 7523 section 3 / RFC 8725: verify signature with an explicit asymmetric
+	// algorithm allowlist (never alg="none") against the trusted issuer's JWKS.
 	compact, err := jws.Verify(assertion, jws.VerifyOptions{
 		Algorithms: jwa.AsymmetricRegistry(),
 		Allowed:    allowed,
@@ -58,18 +65,25 @@ func (p *JWTBearerGrantProfile) verifyJWT(assertion string, failCode ErrorCode) 
 	return claimsFromJWTPayload(compact.Payload, failCode)
 }
 
-// ClientAssertionJWTProfile verifies private_key_jwt client assertions (RFC 7523 §2.2)
-// using the client's registered JWKS. Issuer of the JWT must be the client_id.
+// ClientAssertionJWTProfile implements AssertionProfile for private_key_jwt
+// client authentication assertions (RFC 7523 section 2.2,
+// https://www.rfc-editor.org/rfc/rfc7523#section-2.2; RFC 10070, see ARCHITECTURE.md).
+// The JWT "iss" must match the client_id registered in Clients.
+// Safe for concurrent use when Clients is safe for concurrent use.
 type ClientAssertionJWTProfile struct {
+	// Clients resolves the authenticating client and its registered public JWKS.
 	Clients ClientStore
-	// AllowedAlgs defaults to the client's RequestObjectSigningAlgs or RS*/ES*.
+	// AllowedAlgs restricts accepted asymmetric JWS algorithms; defaults to the
+	// client's RequestObjectSigningAlgs or RS*/ES*.
 	AllowedAlgs []string
 }
 
-// Type implements AssertionProfile.
+// Type returns ClientAssertionTypeJWTBearer (RFC 7523 section 2.2).
 func (p *ClientAssertionJWTProfile) Type() string { return ClientAssertionTypeJWTBearer }
 
-// Verify implements AssertionProfile for client authentication.
+// Verify verifies a private_key_jwt client authentication assertion using the
+// client's registered JWKS and enforces RFC 10070 "typ" header checks
+// (RFC 7523 section 2.2 and section 3; RFC 10070, see ARCHITECTURE.md).
 func (p *ClientAssertionJWTProfile) Verify(assertion string, purpose AssertionPurpose) (AssertionClaims, error) {
 	if purpose != AssertionForClientAuth {
 		return AssertionClaims{}, NewError(ErrInvalidClient, "jwt-bearer client assertion profile is for client authentication")
@@ -103,8 +117,10 @@ func (p *ClientAssertionJWTProfile) Verify(assertion string, purpose AssertionPu
 	if err != nil {
 		return AssertionClaims{}, NewError(ErrInvalidClient, "invalid client assertion signature")
 	}
-	// RFC 10070: typ SHOULD be client-authentication+jwt; do not reject missing typ,
-	// but reject incompatible explicit types.
+	// RFC 10070 (paraphrase, see ARCHITECTURE.md): client authentication JWTs
+	// should carry typ="client-authentication+jwt"; missing typ and legacy "JWT"
+	// remain accepted for compatibility, while incompatible types (e.g. at+jwt)
+	// are rejected to prevent cross-JWT confusion (RFC 8725).
 	if typ := compact.Header.Type; typ != "" && typ != ClientAuthenticationJWTType && typ != "JWT" {
 		return AssertionClaims{}, NewError(ErrInvalidClient, "unexpected client assertion typ")
 	}
@@ -199,7 +215,10 @@ func unixClaim(v any) (time.Time, bool) {
 	}
 }
 
-// NewDefaultAssertionRegistry builds a registry with JWT bearer grant and client-assertion profiles.
+// NewDefaultAssertionRegistry constructs an AssertionRegistry pre-populated
+// with JWTBearerGrantProfile (when trustedGrantIssuers is non-empty) and
+// ClientAssertionJWTProfile (when clients is non-nil)
+// (RFC 7521 / RFC 7523, https://www.rfc-editor.org/rfc/rfc7523).
 func NewDefaultAssertionRegistry(clients ClientStore, trustedGrantIssuers map[string]*jwk.Set) *AssertionRegistry {
 	r := NewAssertionRegistry()
 	if len(trustedGrantIssuers) > 0 {

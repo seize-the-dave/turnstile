@@ -10,6 +10,17 @@ import (
 	"go-auth/internal/oauth2"
 )
 
+// handleRegister handles POST /register per RFC 7591 section 3
+// (https://www.rfc-editor.org/rfc/rfc7591#section-3), authenticating an
+// optional Bearer initial access token (RFC 7591 section 3.1.1) and returning
+// HTTP 201 Created with Cache-Control: no-store and Pragma: no-cache.
+//
+// RFC 7591 section 3.2.1 (https://www.rfc-editor.org/rfc/rfc7591#section-3.2.1):
+//
+//	"The successful registration response uses an HTTP 201 Created status
+//	code with a body of type "application/json" consisting of a single
+//	JSON object [RFC7159] with all parameters as top-level members of the
+//	object."
 func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 	inst, ok := IssuerInstanceFromContext(r.Context())
 	if !ok {
@@ -46,6 +57,18 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 	_ = writeJSON(w, resp)
 }
 
+// handleRegisterClient handles GET, PUT, and DELETE /register/{client_id} per
+// RFC 7592 section 2 (https://www.rfc-editor.org/rfc/rfc7592#section-2).
+//
+// Every operation requires a valid Bearer registration access token in the
+// Authorization header (RFC 7592 section 2 and RFC 6750 section 2.1).
+// RFC 7592 section 2.3 (https://www.rfc-editor.org/rfc/rfc7592#section-2.3):
+//
+//	"If a client has been successfully deprovisioned, the authorization
+//	server MUST respond with an HTTP 204 No Content message."
+//
+// All responses include Cache-Control: no-store and Pragma: no-cache because
+// they may carry rotated client_secret or registration_access_token values.
 func (s *Server) handleRegisterClient(w http.ResponseWriter, r *http.Request) {
 	inst, ok := IssuerInstanceFromContext(r.Context())
 	if !ok {
@@ -111,6 +134,11 @@ func writeRegistrationJSON(w http.ResponseWriter, status int, resp *oauth2.Regis
 	_ = writeJSON(w, resp)
 }
 
+// writeRegistrationError maps registration/management errors to RFC 7591
+// section 3.2.2 (https://www.rfc-editor.org/rfc/rfc7591#section-3.2.2) and
+// RFC 6750 section 3 (https://www.rfc-editor.org/rfc/rfc6750#section-3)
+// responses, emitting a Bearer WWW-Authenticate header when the initial or
+// registration access token is invalid.
 func writeRegistrationError(w http.ResponseWriter, err error) {
 	oe := oauth2.AsOAuthError(err)
 	if oe.Code == oauth2.ErrInvalidToken {

@@ -8,7 +8,11 @@ import (
 	"go-auth/internal/oauth2"
 )
 
-// SessionStore is an in-memory OP session index for front-channel logout.
+// SessionStore is a concurrency-safe in-memory OpenID Provider session index
+// for OpenID Connect Front-Channel Logout 1.0
+// (https://openid.net/specs/openid-connect-frontchannel-1_0.html), tracking
+// active sid values and the relying parties bound to each session. All methods
+// acquire mu.
 type SessionStore struct {
 	mu        sync.Mutex
 	bySubject map[string]string         // subject -> sid
@@ -20,7 +24,7 @@ type sessionRecord struct {
 	clients map[string]struct{}
 }
 
-// NewSessionStore returns an empty session store.
+// NewSessionStore returns an empty, concurrency-safe [*SessionStore].
 func NewSessionStore() *SessionStore {
 	return &SessionStore{
 		bySubject: make(map[string]string),
@@ -28,7 +32,8 @@ func NewSessionStore() *SessionStore {
 	}
 }
 
-// EnsureSession implements oauth2.SessionStore.
+// EnsureSession implements [oauth2.SessionStore], returning the existing sid
+// for subject or minting a new 128-bit cryptographic sid under mu.
 func (s *SessionStore) EnsureSession(_ context.Context, subject string) (string, error) {
 	subject = strings.TrimSpace(subject)
 	if subject == "" {
@@ -54,7 +59,9 @@ func (s *SessionStore) EnsureSession(_ context.Context, subject string) (string,
 	return sid, nil
 }
 
-// BindClient implements oauth2.SessionStore.
+// BindClient implements [oauth2.SessionStore] by associating clientID with sid
+// under mu so the RP receives a front-channel logout notification when the
+// session ends.
 func (s *SessionStore) BindClient(_ context.Context, sid, clientID string) error {
 	sid = strings.TrimSpace(sid)
 	clientID = strings.TrimSpace(clientID)
@@ -71,7 +78,8 @@ func (s *SessionStore) BindClient(_ context.Context, sid, clientID string) error
 	return nil
 }
 
-// Clients implements oauth2.SessionStore.
+// Clients implements [oauth2.SessionStore] by returning a snapshot of all
+// client_ids bound to sid under mu.
 func (s *SessionStore) Clients(_ context.Context, sid string) ([]string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -86,7 +94,8 @@ func (s *SessionStore) Clients(_ context.Context, sid string) ([]string, error) 
 	return out, nil
 }
 
-// EndSession implements oauth2.SessionStore.
+// EndSession implements [oauth2.SessionStore] by removing sid and its subject
+// mapping under mu when RP-Initiated Logout terminates the OP session.
 func (s *SessionStore) EndSession(_ context.Context, sid string) error {
 	sid = strings.TrimSpace(sid)
 	if sid == "" {

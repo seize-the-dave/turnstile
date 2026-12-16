@@ -8,10 +8,22 @@ import (
 	"go.opentelemetry.io/otel/codes"
 )
 
-// UserInfoClaims are the OpenID Connect UserInfo response claims (Core §5.3).
+// UserInfoClaims represents the JSON object of claims returned by the OpenID
+// Connect UserInfo Endpoint (OpenID Connect Core 1.0 section 5.3.2,
+// https://openid.net/specs/openid-connect-core-1_0.html#UserInfoResponse).
 type UserInfoClaims map[string]any
 
-// UserInfo returns claims for the subject identified by the access token.
+// UserInfo validates a Bearer access token (opaque or JWT when JWTAccess is
+// configured), verifies that the token carries the openid scope, and returns
+// claims for the authenticated End-User including the required sub claim
+// (OpenID Connect Core 1.0 section 5.3,
+// https://openid.net/specs/openid-connect-core-1_0.html#UserInfo).
+//
+// OpenID Connect Core 1.0 section 5.3.2:
+//
+//	"The UserInfo Claims MUST be returned as the members of a JSON object
+//	unless a signed or encrypted response was requested during Client
+//	Registration."
 func (s *TokenService) UserInfo(ctx context.Context, accessToken string) (UserInfoClaims, error) {
 	tr := s.tracer()
 	ctx, span := tr.Start(ctx, "TokenService.UserInfo")

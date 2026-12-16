@@ -7,12 +7,19 @@ import (
 	"time"
 )
 
-// NumericDate is a JWT NumericDate (RFC 7519 section 2): seconds since the Unix epoch.
+// NumericDate represents a JWT NumericDate value: seconds since
+// 1970-01-01T00:00:00Z UTC ignoring leap seconds (RFC 7519 section 2,
+// https://www.rfc-editor.org/rfc/rfc7519#section-2):
+//
+//	"A JSON numeric value representing the number of seconds from
+//	1970-01-01T00:00:00Z UTC until the specified UTC date/time, ignoring
+//	leap seconds."
 type NumericDate struct {
 	time.Time
 }
 
-// NewNumericDate returns a NumericDate truncated to whole seconds (UTC).
+// NewNumericDate returns a [NumericDate] truncated to whole UTC seconds, or
+// nil if t is the zero [time.Time] (RFC 7519 section 2).
 func NewNumericDate(t time.Time) *NumericDate {
 	if t.IsZero() {
 		return nil
@@ -20,7 +27,7 @@ func NewNumericDate(t time.Time) *NumericDate {
 	return &NumericDate{Time: t.UTC().Truncate(time.Second)}
 }
 
-// Unix returns the NumericDate as Unix seconds.
+// Unix returns n as whole seconds since the Unix epoch, or 0 if n is nil.
 func (n *NumericDate) Unix() int64 {
 	if n == nil {
 		return 0
@@ -28,7 +35,8 @@ func (n *NumericDate) Unix() int64 {
 	return n.Time.Unix()
 }
 
-// MarshalJSON encodes the NumericDate as a JSON number.
+// MarshalJSON encodes n as an integer JSON number of Unix seconds, or JSON null
+// if n is nil (RFC 7519 section 2).
 func (n *NumericDate) MarshalJSON() ([]byte, error) {
 	if n == nil {
 		return []byte("null"), nil
@@ -36,7 +44,8 @@ func (n *NumericDate) MarshalJSON() ([]byte, error) {
 	return json.Marshal(n.Time.Unix())
 }
 
-// UnmarshalJSON decodes a JSON number (integer or fractional seconds) into a NumericDate.
+// UnmarshalJSON decodes an integer or fractional JSON number (or null) into a
+// UTC [NumericDate] (RFC 7519 section 2). Rejects NaN and Infinity.
 func (n *NumericDate) UnmarshalJSON(data []byte) error {
 	if string(data) == "null" {
 		n.Time = time.Time{}

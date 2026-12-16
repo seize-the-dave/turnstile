@@ -13,14 +13,20 @@ type deviceEntry struct {
 	lastPoll time.Time
 }
 
-// DeviceStore stores device authorizations in memory.
+// DeviceStore is a concurrency-safe in-memory store for RFC 8628 device
+// authorizations (https://www.rfc-editor.org/rfc/rfc8628), implementing
+// [oauth2.DeviceStore].
+//
+// Device codes are indexed by SHA-256 hash and user codes are normalized via
+// [oauth2.NormalizeUserCode]. All methods acquire mu and return defensive
+// clones.
 type DeviceStore struct {
 	mu       sync.Mutex
 	byDevice map[string]*deviceEntry
 	byUser   map[string]string
 }
 
-// NewDeviceStore returns an empty device store.
+// NewDeviceStore returns an empty, concurrency-safe [*DeviceStore].
 func NewDeviceStore() *DeviceStore {
 	return &DeviceStore{
 		byDevice: make(map[string]*deviceEntry),
@@ -28,7 +34,8 @@ func NewDeviceStore() *DeviceStore {
 	}
 }
 
-// SaveDevice implements oauth2.DeviceStore.
+// SaveDevice implements [oauth2.DeviceStore] by indexing rec under both the
+// SHA-256 digest of deviceCodePlain and the normalized user_code under mu.
 func (s *DeviceStore) SaveDevice(_ context.Context, deviceCodePlain string, rec *oauth2.DeviceAuthorization) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -38,7 +45,9 @@ func (s *DeviceStore) SaveDevice(_ context.Context, deviceCodePlain string, rec 
 	return nil
 }
 
-// GetByDeviceCode implements oauth2.DeviceStore.
+// GetByDeviceCode implements [oauth2.DeviceStore] by returning a defensive
+// clone of the device authorization under mu, or [oauth2.ErrInvalidGrant] if
+// unknown.
 func (s *DeviceStore) GetByDeviceCode(_ context.Context, deviceCodePlain string) (*oauth2.DeviceAuthorization, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -49,7 +58,8 @@ func (s *DeviceStore) GetByDeviceCode(_ context.Context, deviceCodePlain string)
 	return cloneDevice(ent.rec), nil
 }
 
-// GetByUserCode implements oauth2.DeviceStore.
+// GetByUserCode implements [oauth2.DeviceStore] by resolving a normalized
+// user_code under mu, returning a defensive clone and internal device key.
 func (s *DeviceStore) GetByUserCode(_ context.Context, userCode string) (*oauth2.DeviceAuthorization, string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -64,7 +74,10 @@ func (s *DeviceStore) GetByUserCode(_ context.Context, userCode string) (*oauth2
 	return cloneDevice(ent.rec), key, nil
 }
 
-// ApproveByUserCode implements oauth2.DeviceStore.
+// ApproveByUserCode implements [oauth2.DeviceStore] by approving the pending
+// device authorization for resourceOwner under mu. Rejects consumed/unknown
+// codes with [oauth2.ErrInvalidRequest] and expired codes with
+// [oauth2.ErrExpiredToken].
 func (s *DeviceStore) ApproveByUserCode(_ context.Context, userCode, resourceOwner string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -85,7 +98,8 @@ func (s *DeviceStore) ApproveByUserCode(_ context.Context, userCode, resourceOwn
 	return nil
 }
 
-// DenyByUserCode implements oauth2.DeviceStore.
+// DenyByUserCode implements [oauth2.DeviceStore] by marking the device
+// authorization denied under mu so subsequent polls return access_denied.
 func (s *DeviceStore) DenyByUserCode(_ context.Context, userCode string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -102,7 +116,13 @@ func (s *DeviceStore) DenyByUserCode(_ context.Context, userCode string) error {
 	return nil
 }
 
-// RecordPoll implements oauth2.DeviceStore.
+// RecordPoll implements [oauth2.DeviceStore] under mu, enforcing the minimum
+// polling interval per RFC 8628 section 3.5
+// (https://www.rfc-editor.org/rfc/rfc8628#section-3.5):
+//
+//	"A variant of "authorization_pending", the authorization request is
+//	still pending and polling should continue, but the interval MUST be
+//	increased by 5 seconds for this and all subsequent requests."
 func (s *DeviceStore) RecordPoll(_ context.Context, deviceCodePlain string, now time.Time) (time.Duration, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -119,7 +139,8 @@ func (s *DeviceStore) RecordPoll(_ context.Context, deviceCodePlain string, now 
 	return ent.rec.PollInterval, false, nil
 }
 
-// ConsumeDevice implements oauth2.DeviceStore.
+// ConsumeDevice implements [oauth2.DeviceStore] by marking the device code
+// consumed and removing its user_code index under mu to prevent replay.
 func (s *DeviceStore) ConsumeDevice(_ context.Context, deviceCodePlain string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

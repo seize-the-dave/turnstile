@@ -11,16 +11,21 @@ import (
 	"go-auth/internal/jwk"
 )
 
-// JWKSProvider loads and caches AS public keys for JWT access tokens.
+// JWKSProvider fetches and caches public signing keys from the authorization
+// server's RFC 7517 jwks_uri (https://www.rfc-editor.org/rfc/rfc7517#section-5)
+// for RFC 9068 JWT access token verification
+// (https://www.rfc-editor.org/rfc/rfc9068). Safe for concurrent use; reads
+// acquire mu.RLock and refreshes acquire mu.Lock.
 type JWKSProvider struct {
-	HTTP    *http.Client
-	URI     string
-	Issuer  string
-	mu      sync.RWMutex
-	keySet  *jwa.KeySet
+	HTTP   *http.Client
+	URI    string
+	Issuer string
+	mu     sync.RWMutex
+	keySet *jwa.KeySet
 }
 
-// KeySet returns the cached key set, refreshing on first use or when nil.
+// KeySet returns the cached [*jwa.KeySet] under mu.RLock, calling
+// [JWKSProvider.Refresh] on first use or when no key set is cached.
 func (p *JWKSProvider) KeySet(ctx context.Context) (*jwa.KeySet, error) {
 	p.mu.RLock()
 	ks := p.keySet
@@ -31,7 +36,8 @@ func (p *JWKSProvider) KeySet(ctx context.Context) (*jwa.KeySet, error) {
 	return p.Refresh(ctx)
 }
 
-// Refresh fetches JWKS from the authorization server.
+// Refresh fetches the JWKS document from p.URI, converts supported public keys
+// into a [*jwa.KeySet], and atomically swaps the cached set under mu.Lock.
 func (p *JWKSProvider) Refresh(ctx context.Context) (*jwa.KeySet, error) {
 	if p.URI == "" {
 		return nil, fmt.Errorf("demo: jwks uri is required")

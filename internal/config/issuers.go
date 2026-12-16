@@ -11,12 +11,17 @@ import (
 	"go-auth/internal/oauth2"
 )
 
-// IssuersFile is the multi-issuer authorization server configuration schema.
+// IssuersFile is the on-disk multi-issuer authorization server configuration
+// schema loaded by [LoadIssuers] (see configs/issuers.example.json and
+// ARCHITECTURE.md "Multi-issuer (hostname routing)").
 type IssuersFile struct {
 	Issuers []IssuerEntry `json:"issuers"`
 }
 
-// IssuerEntry is one hostname-routed authorization server with inline clients and keys.
+// IssuerEntry defines a single hostname-routed authorization server issuer
+// with inline static clients, signing keys, RFC 7591 registration policy
+// (https://www.rfc-editor.org/rfc/rfc7591#section-3.1.1), and RFC 9728
+// protected resource identifiers (https://www.rfc-editor.org/rfc/rfc9728).
 type IssuerEntry struct {
 	Issuer                         string        `json:"issuer"`
 	Hosts                          []string      `json:"hosts"`
@@ -27,7 +32,10 @@ type IssuerEntry struct {
 	ProtectedResources             []string      `json:"protected_resources,omitempty"`
 }
 
-// LoadedIssuer is a validated issuer configuration ready for runtime wiring.
+// LoadedIssuer is a validated, normalized issuer configuration ready to be
+// materialized into an isolated runtime issuer instance. Issuer is normalized
+// per RFC 8414 section 2 (https://www.rfc-editor.org/rfc/rfc8414#section-2),
+// and Hosts are lowercased for allowlist lookup.
 type LoadedIssuer struct {
 	Issuer                         string
 	Hosts                          []string
@@ -39,7 +47,10 @@ type LoadedIssuer struct {
 	ProtectedResources             []string
 }
 
-// LoadIssuers reads and validates the issuers configuration file.
+// LoadIssuers reads, parses, and validates the multi-issuer JSON configuration
+// file at path. It enforces RFC 8414 issuer normalization and rejects duplicate
+// Host entries across issuers so hostname routing is unambiguous (see
+// ARCHITECTURE.md "Multi-issuer (hostname routing)").
 func LoadIssuers(path string) ([]LoadedIssuer, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -113,7 +124,10 @@ func (e *IssuerEntry) validate(index int, baseDir string) (LoadedIssuer, error) 
 	}, nil
 }
 
-// LegacySingleIssuer builds a LoadedIssuer from the single-issuer CLI flags and separate client/key files.
+// LegacySingleIssuer builds a [LoadedIssuer] from the single-issuer CLI flags
+// and separate clients/keys JSON files (see ARCHITECTURE.md "Extension
+// points"). When issuerURL targets localhost or 127.0.0.1, both loopback host
+// forms are added to the Host allowlist for local development convenience.
 func LegacySingleIssuer(issuerURL, clientsFile, keysFile string, registrationOpen bool, registrationIAT string) (LoadedIssuer, error) {
 	normalized, err := oauth2.NormalizeIssuer(issuerURL)
 	if err != nil {

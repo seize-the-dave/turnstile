@@ -1,5 +1,19 @@
-// Package saml provides minimal SAML 2.0 Assertion parsing and XML-DSig verification
-// for RFC 7522 OAuth bearer assertion profiles.
+// Package saml provides minimal SAML 2.0 Assertion parsing and enveloped
+// XML-DSig verification for OAuth 2.0 SAML 2.0 Bearer Assertion profiles
+// (RFC 7522).
+//
+// Standards implemented:
+//   - RFC 7522: Security Assertion Markup Language (SAML) 2.0 Profile for OAuth 2.0
+//     Client Authentication and Authorization Grants (https://www.rfc-editor.org/rfc/rfc7522)
+//   - OASIS SAML 2.0 Core: Assertions and Protocols for the OASIS Security
+//     Assertion Markup Language (SAML) V2.0
+//     (https://docs.oasis-open.org/security/saml/v2.0/saml-core-2.0-os.pdf)
+//
+// # Security notes
+//
+// [Parse] extracts fields from XML without verifying any digital signature.
+// Callers MUST invoke [VerifySignature] against trusted issuer certificates
+// before trusting any parsed [Assertion] fields (RFC 7522 section 3 item 9).
 package saml
 
 import (
@@ -14,12 +28,23 @@ import (
 	dsig "github.com/russellhaering/goxmldsig"
 )
 
+// SAML 2.0 XML namespace and subject confirmation URNs (SAML 2.0 Core
+// sections 2.3.3 and 2.4.1.1; RFC 7522 section 3,
+// https://www.rfc-editor.org/rfc/rfc7522#section-3).
 const (
-	NSAssertion           = "urn:oasis:names:tc:SAML:2.0:assertion"
+	// NSAssertion is the OASIS SAML 2.0 Assertion XML namespace URI
+	// (SAML 2.0 Core section 2.3.3).
+	NSAssertion = "urn:oasis:names:tc:SAML:2.0:assertion"
+
+	// BearerConfirmationURN is the SAML 2.0 Bearer SubjectConfirmation Method
+	// URI required by RFC 7522 section 3 item 5
+	// (https://www.rfc-editor.org/rfc/rfc7522#section-3).
 	BearerConfirmationURN = "urn:oasis:names:tc:SAML:2.0:cm:bearer"
 )
 
-// Assertion holds the fields needed for RFC 7522 processing.
+// Assertion holds the SAML 2.0 Assertion fields required for RFC 7522 section 3
+// authorization grant and client authentication processing
+// (https://www.rfc-editor.org/rfc/rfc7522#section-3).
 type Assertion struct {
 	ID        string
 	Issuer    string
@@ -27,14 +52,26 @@ type Assertion struct {
 	Audience  []string
 	NotBefore time.Time
 	NotAfter  time.Time
-	// ConfirmationNotAfter is NotOnOrAfter from bearer SubjectConfirmationData, if present.
+	// ConfirmationNotAfter is NotOnOrAfter from the bearer SubjectConfirmationData, if present.
 	ConfirmationNotAfter time.Time
-	// Recipient is SubjectConfirmationData@Recipient (token endpoint), if present.
+	// Recipient is SubjectConfirmationData@Recipient (expected token endpoint URL), if present.
 	Recipient string
 	IssuedAt  time.Time
 }
 
-// DecodeBase64URL decodes an RFC 7522 assertion parameter (base64url, no padding).
+// DecodeBase64URL decodes an RFC 7522 "assertion" or "client_assertion"
+// parameter into raw SAML Assertion XML bytes (RFC 7522 sections 2.1–2.2,
+// https://www.rfc-editor.org/rfc/rfc7522#section-2.1).
+//
+// RFC 7522 section 2.1:
+//
+//	"The SAML Assertion XML data MUST be encoded using base64url, where the
+//	encoding adheres to the definition in Section 5 of RFC 4648 [RFC4648]
+//	and where the padding bits are set to zero."
+//
+// Accepts unpadded base64url first and falls back to padded base64url for
+// interoperability. Returns an error if s is empty or invalid base64url.
+// Safe for concurrent use.
 func DecodeBase64URL(s string) ([]byte, error) {
 	s = strings.TrimSpace(s)
 	if s == "" {
@@ -51,7 +88,10 @@ func DecodeBase64URL(s string) ([]byte, error) {
 	return raw, nil
 }
 
-// EncodeBase64URL encodes assertion XML for the RFC 7522 assertion parameter.
+// EncodeBase64URL encodes SAML Assertion XML bytes as unpadded base64url for
+// use in the RFC 7522 "assertion" or "client_assertion" form parameter
+// (RFC 7522 section 2.1, https://www.rfc-editor.org/rfc/rfc7522#section-2.1).
+// Safe for concurrent use.
 func EncodeBase64URL(xmlBytes []byte) string {
 	return base64.RawURLEncoding.EncodeToString(xmlBytes)
 }
@@ -90,7 +130,14 @@ type xmlAudienceRestriction struct {
 	Audience []string `xml:"Audience"`
 }
 
-// Parse parses a SAML 2.0 Assertion XML document (unsigned parse only).
+// Parse decodes a SAML 2.0 Assertion XML document and checks structural
+// prerequisites required by RFC 7522 section 3 (https://www.rfc-editor.org/rfc/rfc7522#section-3):
+// a non-empty Issuer, at least one bearer SubjectConfirmation, and a
+// NotOnOrAfter expiration instant (paraphrase).
+//
+// Security: Parse does NOT verify any XML-DSig signature. Callers MUST call
+// [VerifySignature] before trusting the returned [Assertion] (RFC 7522
+// section 3 item 9). Safe for concurrent use.
 func Parse(xmlBytes []byte) (*Assertion, error) {
 	var raw xmlAssertion
 	if err := xml.Unmarshal(xmlBytes, &raw); err != nil {
@@ -157,18 +204,31 @@ func parseSAMLTime(s string) (time.Time, error) {
 	return time.Parse(time.RFC3339, s)
 }
 
-// MemoryCertStore is a dsig.X509CertificateStore backed by a fixed cert list.
+// MemoryCertStore is an in-memory [dsig.X509CertificateStore] backed by a
+// static slice of trusted issuer X.509 certificates.
+// Safe for concurrent use provided Certs is not mutated after construction.
 type MemoryCertStore struct {
 	Certs []*x509.Certificate
 }
 
-// Certificates implements dsig.X509CertificateStore.
+// Certificates implements [dsig.X509CertificateStore] by returning s.Certs.
 func (s MemoryCertStore) Certificates() ([]*x509.Certificate, error) {
 	return s.Certs, nil
 }
 
-// VerifySignature verifies an enveloped XML-DSig on the Assertion using trustedCerts.
+// VerifySignature verifies an enveloped XML Digital Signature on a SAML 2.0
+// Assertion using trustedCerts (RFC 7522 section 3 item 9,
+// https://www.rfc-editor.org/rfc/rfc7522#section-3; SAML 2.0 Core section 5.4):
+//
+//	"The Assertion MUST be digitally signed or have a Message Authentication
+//	Code (MAC) applied by the issuer. The authorization server MUST reject
+//	Assertions with an invalid signature or MAC."
+//
+// Returns an error if trustedCerts is empty, xmlBytes is malformed XML, or
+// signature validation fails. Safe for concurrent use.
 func VerifySignature(xmlBytes []byte, trustedCerts []*x509.Certificate) error {
+	// RFC 7522 section 3 item 9: require at least one trusted issuer certificate
+	// so unsigned or untrusted assertions can never validate.
 	if len(trustedCerts) == 0 {
 		return fmt.Errorf("saml: no trusted certificates")
 	}
@@ -188,7 +248,11 @@ func VerifySignature(xmlBytes []byte, trustedCerts []*x509.Certificate) error {
 	return nil
 }
 
-// SignAssertion attaches an enveloped XML-DSig to assertionEl using signerCtx.
+// SignAssertion attaches an enveloped XML-DSig signature to assertionEl using
+// signer (SAML 2.0 Core section 5.4; RFC 7522 section 3 item 9,
+// https://www.rfc-editor.org/rfc/rfc7522#section-3).
+//
+// Returns an error if signer is nil or XML signing fails.
 func SignAssertion(assertionEl *etree.Element, signer *dsig.SigningContext) (*etree.Element, error) {
 	if signer == nil {
 		return nil, fmt.Errorf("saml: nil signing context")

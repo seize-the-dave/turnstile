@@ -2,32 +2,56 @@ package oauth2
 
 import "strings"
 
-// RFC 8176 Authentication Method Reference values supported by this authorization server.
-// Custom values may still be emitted by authenticators; these are the documented defaults.
+// Authentication Method Reference (AMR) values from the IANA registry
+// established by RFC 8176 section 2 (https://www.rfc-editor.org/rfc/rfc8176#section-2).
+// Custom values may still be emitted by authenticators; these constants cover
+// the initial RFC 8176 registry set.
 const (
-	AMRFace              = "face"
-	AMRFingerprint       = "fpt"
-	AMRGeo               = "geo"
-	AMRHardwareKey       = "hwk"
-	AMRIris              = "iris"
-	AMRKBA               = "kba"
-	AMRMultiChannel      = "mca"
-	AMRMFA               = "mfa"
-	AMROTP               = "otp"
-	AMRPIN               = "pin"
-	AMRPassword          = "pwd"
-	AMRRiskBased         = "rba"
-	AMRRetina            = "retina"
-	AMRSmartCard         = "sc"
-	AMRSMS               = "sms"
-	AMRSoftwareKey       = "swk"
-	AMRTelephone         = "tel"
-	AMRUserPresence      = "user"
-	AMRVoiceBiometric    = "vbm"
+	// AMRFace indicates facial recognition (RFC 8176 section 2).
+	AMRFace = "face"
+	// AMRFingerprint indicates fingerprint biometric (RFC 8176 section 2).
+	AMRFingerprint = "fpt"
+	// AMRGeo indicates use of geolocation information (RFC 8176 section 2).
+	AMRGeo = "geo"
+	// AMRHardwareKey indicates proof-of-possession of a hardware-secured key (RFC 8176 section 2).
+	AMRHardwareKey = "hwk"
+	// AMRIris indicates iris scan biometric (RFC 8176 section 2).
+	AMRIris = "iris"
+	// AMRKBA indicates knowledge-based authentication (RFC 8176 section 2).
+	AMRKBA = "kba"
+	// AMRMultiChannel indicates multiple-channel authentication (RFC 8176 section 2).
+	AMRMultiChannel = "mca"
+	// AMRMFA indicates multiple-factor authentication (RFC 8176 section 2).
+	AMRMFA = "mfa"
+	// AMROTP indicates one-time password (RFC 8176 section 2).
+	AMROTP = "otp"
+	// AMRPIN indicates personal identification number or pattern (RFC 8176 section 2).
+	AMRPIN = "pin"
+	// AMRPassword indicates password-based authentication (RFC 8176 section 2).
+	AMRPassword = "pwd"
+	// AMRRiskBased indicates risk-based authentication (RFC 8176 section 2).
+	AMRRiskBased = "rba"
+	// AMRRetina indicates retina scan biometric (RFC 8176 section 2).
+	AMRRetina = "retina"
+	// AMRSmartCard indicates smart card authentication (RFC 8176 section 2).
+	AMRSmartCard = "sc"
+	// AMRSMS indicates confirmation using SMS message (RFC 8176 section 2).
+	AMRSMS = "sms"
+	// AMRSoftwareKey indicates proof-of-possession of a software-secured key (RFC 8176 section 2).
+	AMRSoftwareKey = "swk"
+	// AMRTelephone indicates confirmation by telephone call (RFC 8176 section 2).
+	AMRTelephone = "tel"
+	// AMRUserPresence indicates user presence test (RFC 8176 section 2).
+	AMRUserPresence = "user"
+	// AMRVoiceBiometric indicates voice biometric (RFC 8176 section 2).
+	AMRVoiceBiometric = "vbm"
+	// AMRWindowsIntegrated indicates Windows Integrated Authentication (RFC 8176 section 2).
 	AMRWindowsIntegrated = "wia"
 )
 
-// SupportedAMRValues lists the RFC 8176 registry values this AS documents and understands.
+// SupportedAMRValues returns the RFC 8176 section 2 initial registry AMR values
+// understood by this authorization server
+// (https://www.rfc-editor.org/rfc/rfc8176#section-2).
 func SupportedAMRValues() []string {
 	return []string{
 		AMRFace, AMRFingerprint, AMRGeo, AMRHardwareKey, AMRIris, AMRKBA,
@@ -37,7 +61,8 @@ func SupportedAMRValues() []string {
 	}
 }
 
-// CloneAMR returns a defensive copy of amr values.
+// CloneAMR returns a defensive copy of amr so stored tokens and codes cannot be
+// mutated through shared slice backing arrays.
 func CloneAMR(amr []string) []string {
 	if len(amr) == 0 {
 		return nil
@@ -45,7 +70,10 @@ func CloneAMR(amr []string) []string {
 	return append([]string(nil), amr...)
 }
 
-// NormalizeAMR trims values, drops empties, and de-duplicates while preserving order.
+// NormalizeAMR trims whitespace, drops empty entries, and de-duplicates amr
+// values while preserving their original order before embedding the "amr" claim
+// in an ID Token (RFC 8176 section 2; OpenID Connect Core 1.0 section 2,
+// https://openid.net/specs/openid-connect-core-1_0.html#IDToken).
 func NormalizeAMR(amr []string) []string {
 	if len(amr) == 0 {
 		return nil
@@ -69,8 +97,9 @@ func NormalizeAMR(amr []string) []string {
 	return out
 }
 
-// AMRSatisfies reports whether actual contains every required AMR value (order-independent).
-// Empty required always succeeds. Empty actual fails when required is non-empty.
+// AMRSatisfies reports whether actual contains every required RFC 8176 AMR
+// value (order-independent, https://www.rfc-editor.org/rfc/rfc8176).
+// Empty required always succeeds; empty actual fails when required is non-empty.
 func AMRSatisfies(actual, required []string) bool {
 	req := NormalizeAMR(required)
 	if len(req) == 0 {
@@ -88,7 +117,8 @@ func AMRSatisfies(actual, required []string) bool {
 	return true
 }
 
-// IsKnownAMR reports whether value is in the RFC 8176 initial registry set.
+// IsKnownAMR reports whether value appears in the RFC 8176 section 2 initial
+// AMR registry (https://www.rfc-editor.org/rfc/rfc8176#section-2).
 func IsKnownAMR(value string) bool {
 	value = strings.TrimSpace(value)
 	for _, v := range SupportedAMRValues() {

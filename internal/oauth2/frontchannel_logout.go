@@ -6,9 +6,14 @@ import (
 	"strings"
 )
 
-// ValidateFrontChannelLogoutURI checks a frontchannel_logout_uri at registration time.
-// The URI must be absolute without a fragment. Scheme, host, and port must match at least
-// one registered redirect_uri (OIDC Front-Channel Logout 1.0 §2).
+// ValidateFrontChannelLogoutURI validates a client's frontchannel_logout_uri at
+// registration time (OpenID Connect Front-Channel Logout 1.0 section 2,
+// https://openid.net/specs/openid-connect-frontchannel-1_0.html#RPLogout).
+//
+// Security rule (OIDC Front-Channel Logout 1.0 section 2, paraphrase): the URI
+// must be absolute with no fragment, must use HTTPS (or HTTP only for
+// confidential clients or loopback hosts), and its scheme, host, and effective
+// port must match at least one registered redirect_uri.
 func ValidateFrontChannelLogoutURI(raw string, redirectURIs []string, clientType ClientType) error {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -35,6 +40,9 @@ func ValidateFrontChannelLogoutURI(raw string, redirectURIs []string, clientType
 	if len(redirectURIs) == 0 {
 		return fmt.Errorf("frontchannel_logout_uri requires at least one registered redirect_uri")
 	}
+	// OpenID Connect Front-Channel Logout 1.0 section 2 (paraphrase): scheme,
+	// domain, and port of frontchannel_logout_uri must match one of the RP's
+	// registered redirect_uris so the OP only loads logout iframes on RP origins.
 	for _, redirect := range redirectURIs {
 		ru, err := url.Parse(redirect)
 		if err != nil || ru == nil || !ru.IsAbs() {
@@ -74,8 +82,10 @@ func effectivePort(u *url.URL) string {
 	}
 }
 
-// BuildFrontChannelLogoutURL constructs an RP front-channel logout URL with iss and sid.
-// When either iss or sid is included, both MUST be (OIDC Front-Channel Logout 1.0 §2).
+// BuildFrontChannelLogoutURL appends the "iss" and "sid" query parameters to
+// an RP's frontchannel_logout_uri (OpenID Connect Front-Channel Logout 1.0
+// section 2, https://openid.net/specs/openid-connect-frontchannel-1_0.html#RPLogout,
+// paraphrase: if either iss or sid is included, both must be included).
 func BuildFrontChannelLogoutURL(logoutURI, issuer, sid string) (string, error) {
 	logoutURI = strings.TrimSpace(logoutURI)
 	if logoutURI == "" {

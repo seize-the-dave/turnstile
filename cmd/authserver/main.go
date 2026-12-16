@@ -1,4 +1,21 @@
-// Command authserver runs an RFC 6749 OAuth 2.0 authorization server demo.
+// Command authserver runs the Turnstile OAuth 2.0 and OpenID Connect
+// authorization server.
+//
+// It loads either a multi-issuer configuration (-issuers-file /
+// GO_AUTH_ISSUERS_FILE) or a legacy single-issuer shorthand (-issuer,
+// -clients-file, -keys-file), wires OpenTelemetry tracing/metrics via
+// [telemetry.Setup], and serves the HTTP transport layer from
+// [oauthhttp.Server] with graceful SIGINT/SIGTERM shutdown.
+//
+// Standards and deployment guidance:
+//   - RFC 6749: The OAuth 2.0 Authorization Framework
+//     (https://www.rfc-editor.org/rfc/rfc6749)
+//   - RFC 7591: OAuth 2.0 Dynamic Client Registration Protocol
+//     (https://www.rfc-editor.org/rfc/rfc7591) — controlled by
+//     -registration-open and -registration-initial-access-token
+//   - RFC 9700: OAuth 2.0 Security Best Current Practice
+//     (https://www.rfc-editor.org/rfc/rfc9700) — terminate TLS at the edge
+//   - See ARCHITECTURE.md for the full RFC mapping and multi-issuer setup.
 package main
 
 import (

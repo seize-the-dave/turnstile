@@ -9,10 +9,22 @@ import (
 	"go-auth/internal/jws"
 )
 
-// RSA PKCS#1 v1.5 algorithms (RFC 7518 section 3.3).
+// RSASSA-PKCS1-v1_5 digital signature algorithms (RFC 7518 section 3.3,
+// https://www.rfc-editor.org/rfc/rfc7518#section-3.3).
+//
+// RFC 7518 section 3.3:
+//
+//	"A key of size 2048 bits or larger MUST be used with these algorithms."
+//
+// All implementations are stateless and safe for concurrent use.
 var (
+	// RS256 implements RSASSA-PKCS1-v1_5 using SHA-256 (RFC 7518 section 3.3).
 	RS256 jws.Algorithm = rsaPKCS1Alg{name: "RS256", hash: crypto.SHA256}
+
+	// RS384 implements RSASSA-PKCS1-v1_5 using SHA-384 (RFC 7518 section 3.3).
 	RS384 jws.Algorithm = rsaPKCS1Alg{name: "RS384", hash: crypto.SHA384}
+
+	// RS512 implements RSASSA-PKCS1-v1_5 using SHA-512 (RFC 7518 section 3.3).
 	RS512 jws.Algorithm = rsaPKCS1Alg{name: "RS512", hash: crypto.SHA512}
 )
 

@@ -5,10 +5,13 @@ import (
 	"strings"
 )
 
-// Scope is a set of space-delimited OAuth 2.0 scope values (RFC 6749 section 3.3).
+// Scope is a normalized set of OAuth 2.0 access token scope tokens
+// (RFC 6749 section 3.3, https://www.rfc-editor.org/rfc/rfc6749#section-3.3).
 type Scope []string
 
-// ParseScope splits a space-delimited scope string into a normalized set.
+// ParseScope splits a space-delimited scope string into a sorted, de-duplicated
+// Scope set (RFC 6749 section 3.3, https://www.rfc-editor.org/rfc/rfc6749#section-3.3).
+// Returns nil when s is empty or whitespace-only.
 func ParseScope(s string) Scope {
 	if strings.TrimSpace(s) == "" {
 		return nil
@@ -18,7 +21,9 @@ func ParseScope(s string) Scope {
 	return dedupeSorted(parts)
 }
 
-// String returns scopes as a space-delimited string.
+// String formats s as a canonical space-delimited scope string suitable for
+// token responses, JWT "scope" claims, and introspection responses
+// (RFC 6749 section 3.3, https://www.rfc-editor.org/rfc/rfc6749#section-3.3).
 func (s Scope) String() string {
 	if len(s) == 0 {
 		return ""
@@ -28,7 +33,7 @@ func (s Scope) String() string {
 	return strings.Join(dedupeSorted(cp), " ")
 }
 
-// Contains reports whether scope value v is present.
+// Contains reports whether scope token v is present in s.
 func (s Scope) Contains(v string) bool {
 	for _, x := range s {
 		if x == v {
@@ -38,7 +43,9 @@ func (s Scope) Contains(v string) bool {
 	return false
 }
 
-// ContainsAll returns true if every element of other is in s.
+// ContainsAll reports whether every scope token in other is present in s
+// (used to enforce client scope ceilings and refresh narrowing per RFC 6749
+// section 3.3 and section 6).
 func (s Scope) ContainsAll(other Scope) bool {
 	if len(other) == 0 {
 		return true
@@ -55,7 +62,12 @@ func (s Scope) ContainsAll(other Scope) bool {
 	return true
 }
 
-// Narrow returns the intersection when narrowing refresh scope; must be subset of original.
+// Narrow validates and narrows s to requested during a refresh token or token
+// exchange request (RFC 6749 section 6, https://www.rfc-editor.org/rfc/rfc6749#section-6,
+// paraphrase: the requested scope must not include any scope not originally
+// granted by the resource owner).
+// If requested is empty, returns a copy of s and true. Returns (nil, false) if
+// requested expands beyond s.
 func (s Scope) Narrow(requested Scope) (Scope, bool) {
 	if len(requested) == 0 {
 		return slices.Clone(s), true

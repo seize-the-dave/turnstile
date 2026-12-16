@@ -1,4 +1,11 @@
-// Package jwk implements JSON Web Key and JWK Set representation (RFC 7517).
+// Package jwk implements JSON Web Key (JWK) and JWK Set representation
+// (RFC 7517), JWK Thumbprints (RFC 7638), and JWK Thumbprint URIs (RFC 9278).
+//
+// Standards implemented:
+//   - RFC 7517: JSON Web Key (JWK) (https://www.rfc-editor.org/rfc/rfc7517)
+//   - RFC 7518 section 6: Cryptographic Algorithms for Keys (https://www.rfc-editor.org/rfc/rfc7518#section-6)
+//   - RFC 7638: JSON Web Key (JWK) Thumbprint (https://www.rfc-editor.org/rfc/rfc7638)
+//   - RFC 9278: JWK Thumbprint URI (https://www.rfc-editor.org/rfc/rfc9278)
 package jwk
 
 import (
@@ -10,33 +17,55 @@ import (
 	"math/big"
 )
 
-// Key is a public JSON Web Key (RFC 7517). Private fields are never populated
-// for JWKS publication.
+// Key is a public JSON Web Key (RFC 7517 section 4,
+// https://www.rfc-editor.org/rfc/rfc7517#section-4).
+//
+// Private key parameters ("d", "p", "q", etc.) are deliberately omitted so Key
+// values are safe for JWKS publication. RFC 7517 section 4.1:
+//
+//	"The \"kty\" value is a case-sensitive string. This member MUST be
+//	present in a JWK."
 type Key struct {
 	KeyType   string `json:"kty"`
 	Use       string `json:"use,omitempty"`
 	KeyID     string `json:"kid,omitempty"`
 	Algorithm string `json:"alg,omitempty"`
 
-	// RSA parameters (RFC 7517 section 6.3).
+	// RSA public key parameters (RFC 7518 section 6.3.1,
+	// https://www.rfc-editor.org/rfc/rfc7518#section-6.3.1).
 	N string `json:"n,omitempty"`
 	E string `json:"e,omitempty"`
 
-	// EC parameters (RFC 7517 section 6.2).
+	// Elliptic Curve public key parameters (RFC 7518 section 6.2.1,
+	// https://www.rfc-editor.org/rfc/rfc7518#section-6.2.1).
 	Curve string `json:"crv,omitempty"`
 	X     string `json:"x,omitempty"`
 	Y     string `json:"y,omitempty"`
 
-	// Symmetric key parameter (RFC 7517 section 6.4); used for thumbprints.
+	// Symmetric key parameter (RFC 7518 section 6.4.1,
+	// https://www.rfc-editor.org/rfc/rfc7518#section-6.4.1); used only for
+	// computing RFC 7638 thumbprints of "oct" keys and never published in a JWKS.
 	OctKey string `json:"k,omitempty"`
 }
 
-// Set is a JWK Set (RFC 7517 section 5).
+// Set is a JWK Set containing an array of public JWKs (RFC 7517 section 5,
+// https://www.rfc-editor.org/rfc/rfc7517#section-5).
+//
+// RFC 7517 section 5:
+//
+//	"A JWK Set is a JSON object that represents a set of JWKs. The JSON object
+//	MUST have a \"keys\" member, with its value being an array of JWKs."
 type Set struct {
 	Keys []Key `json:"keys"`
 }
 
-// FromRSAPublic builds a public RSA JWK.
+// FromRSAPublic builds a public RSA JWK from pub with optional kid, alg, and
+// use metadata (RFC 7517 section 4; RFC 7518 section 6.3.1,
+// https://www.rfc-editor.org/rfc/rfc7518#section-6.3.1).
+//
+// Modulus ("n") and public exponent ("e") are encoded as unpadded base64url
+// big-endian unsigned integers (Base64urlUInt). Returns an error if pub or
+// pub.N is nil. Safe for concurrent use.
 func FromRSAPublic(pub *rsa.PublicKey, kid, alg, use string) (Key, error) {
 	if pub == nil || pub.N == nil {
 		return Key{}, fmt.Errorf("jwk: nil RSA public key")
@@ -51,7 +80,14 @@ func FromRSAPublic(pub *rsa.PublicKey, kid, alg, use string) (Key, error) {
 	}, nil
 }
 
-// FromECDSAPublic builds a public EC JWK.
+// FromECDSAPublic builds a public Elliptic Curve JWK from pub with optional
+// kid, alg, and use metadata (RFC 7517 section 4; RFC 7518 section 6.2.1,
+// https://www.rfc-editor.org/rfc/rfc7518#section-6.2.1).
+//
+// Coordinates "x" and "y" are zero-padded to the full curve coordinate byte
+// length (32 for P-256, 48 for P-384, 66 for P-521) before base64url encoding,
+// as required by RFC 7518 sections 6.2.1.2–6.2.1.3. Returns an error if pub,
+// pub.X, or pub.Y is nil, or if pub.Curve is unsupported. Safe for concurrent use.
 func FromECDSAPublic(pub *ecdsa.PublicKey, kid, alg, use string) (Key, error) {
 	if pub == nil || pub.X == nil || pub.Y == nil {
 		return Key{}, fmt.Errorf("jwk: nil ECDSA public key")
@@ -71,7 +107,11 @@ func FromECDSAPublic(pub *ecdsa.PublicKey, kid, alg, use string) (Key, error) {
 	}, nil
 }
 
-// FromPublic builds a public JWK from an RSA or ECDSA public key.
+// FromPublic builds a public JWK from an *rsa.PublicKey, *ecdsa.PublicKey,
+// *rsa.PrivateKey, or *ecdsa.PrivateKey (extracting only the public half)
+// (RFC 7517 section 4, https://www.rfc-editor.org/rfc/rfc7517#section-4).
+//
+// Returns an error for unsupported or nil key types. Safe for concurrent use.
 func FromPublic(pub any, kid, alg, use string) (Key, error) {
 	switch k := pub.(type) {
 	case *rsa.PublicKey:

@@ -11,7 +11,16 @@ import (
 	"go.opentelemetry.io/otel/codes"
 )
 
-// Introspect validates the token introspection request (RFC 7662).
+// Introspect validates a token introspection request and returns token metadata
+// or {"active": false} per RFC 7662 section 2.1 and 2.2
+// (https://www.rfc-editor.org/rfc/rfc7662#section-2.1).
+//
+// RFC 7662 section 2.1 requires the caller to authenticate so that
+// unauthenticated parties cannot probe token validity (paraphrase). Opaque
+// tokens are checked against TokenStore first; when JWTAccess is configured,
+// compact JWS tokens that miss the opaque store are verified cryptographically
+// per RFC 7515 / RFC 9068 and mapped to introspection claims including cnf
+// (RFC 7800 / RFC 8705 / RFC 9449), acr, and auth_time (RFC 9470).
 func (s *TokenService) Introspect(ctx context.Context, req oauth2.IntrospectRequest, basicClientID, basicClientSecret string) (oauth2.IntrospectionResult, error) {
 	tr := s.tracer()
 	ctx, span := tr.Start(ctx, "TokenService.Introspect")
@@ -29,6 +38,9 @@ func (s *TokenService) Introspect(ctx context.Context, req oauth2.IntrospectRequ
 		return oauth2.IntrospectionResult{Active: false}, err
 	}
 
+	// RFC 7662 section 2.1 (https://www.rfc-editor.org/rfc/rfc7662#section-2.1):
+	// authenticate the requesting client or resource server before revealing
+	// token state (paraphrase).
 	authReq := oauth2.TokenRequest{ClientID: req.ClientID, ClientSecret: req.ClientSecret}
 	client, err := s.authenticateClient(ctx, authReq, basicClientID, basicClientSecret)
 	if err != nil {

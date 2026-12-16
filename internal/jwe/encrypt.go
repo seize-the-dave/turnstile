@@ -1,3 +1,19 @@
+// Package jwe implements JSON Web Encryption (JWE) compact serialization
+// (RFC 7516) with AES-GCM content encryption and RSA-OAEP / direct key
+// management algorithms (RFC 7518).
+//
+// Standards implemented:
+//   - RFC 7516: JSON Web Encryption (JWE) (https://www.rfc-editor.org/rfc/rfc7516)
+//   - RFC 7518: JSON Web Algorithms (JWA) (https://www.rfc-editor.org/rfc/rfc7518)
+//   - RFC 8725: JSON Web Token Best Current Practices (https://www.rfc-editor.org/rfc/rfc8725)
+//
+// # Security notes
+//
+//   - Compression ("zip" header parameter, RFC 7516 section 4.1.3) is
+//     intentionally not supported per RFC 8725 section 3.6 to avoid
+//     compression-oracle plaintext leakage.
+//   - Only AEAD content encryption algorithms (A128GCM, A192GCM, A256GCM) are
+//     implemented, with fresh 96-bit random IVs and 128-bit authentication tags.
 package jwe
 
 import (
@@ -7,10 +23,23 @@ import (
 	"io"
 )
 
-// Encrypt builds a compact JWE over plaintext (RFC 7516 section 5.1).
-// header.Algorithm and header.Encryption select key management and content encryption.
-// For alg=dir, key is the CEK ([]byte). For RSA-OAEP*, key is an *rsa.PublicKey
-// (or *rsa.PrivateKey whose public half is used).
+// Encrypt builds a JWE Compact Serialization token over plaintext
+// (RFC 7516 section 5.1, https://www.rfc-editor.org/rfc/rfc7516#section-5.1).
+//
+// header.Algorithm ("alg") and header.Encryption ("enc") select key management
+// and authenticated content encryption. For [AlgDir], key must be the raw CEK
+// ([]byte) matching the "enc" key length. For [AlgRSAOAEP] and [AlgRSAOAEP256],
+// key must be an *rsa.PublicKey (or *rsa.PrivateKey, whose public half is used)
+// and a fresh random CEK is generated per message.
+//
+// Plaintext compression ("zip") is deliberately omitted per RFC 8725 section 3.6
+// (https://www.rfc-editor.org/rfc/rfc8725#section-3.6):
+//
+//	"Compression of data SHOULD NOT be done before encryption, because such
+//	compressed data often reveals information about the plaintext."
+//
+// Returns [ErrInvalidHeader], [ErrAlgorithm], or [ErrInvalidKey] on invalid
+// inputs. Safe for concurrent use.
 func Encrypt(header Header, plaintext []byte, key any) (string, error) {
 	if header.Algorithm == "" {
 		return "", fmt.Errorf("%w: missing alg", ErrInvalidHeader)
@@ -50,6 +79,8 @@ func Encrypt(header Header, plaintext []byte, key any) (string, error) {
 		return "", fmt.Errorf("jwe: encode header: %w", err)
 	}
 	rawHeader := encodeBase64URL(hb)
+	// RFC 7516 section 5.1 step 14: AAD is ASCII(BASE64URL(UTF8(JWE Protected Header)))
+	// so any tampering with header parameters fails AEAD tag verification.
 	aad := []byte(rawHeader)
 
 	iv, ciphertext, tag, err := encryptContent(header.Encryption, cek, aad, plaintext)
@@ -64,8 +95,16 @@ func Encrypt(header Header, plaintext []byte, key any) (string, error) {
 		encodeBase64URL(tag), nil
 }
 
-// Decrypt parses and decrypts a compact JWE (RFC 7516 section 5.2).
-// For alg=dir, key is the CEK ([]byte). For RSA-OAEP*, key is an *rsa.PrivateKey.
+// Decrypt parses and decrypts a JWE Compact Serialization token
+// (RFC 7516 section 5.2, https://www.rfc-editor.org/rfc/rfc7516#section-5.2).
+//
+// For [AlgDir], key must be the shared CEK ([]byte). For [AlgRSAOAEP] and
+// [AlgRSAOAEP256], key must be an *rsa.PrivateKey. The AEAD authentication tag
+// over the protected header (AAD) and ciphertext is verified before returning
+// plaintext.
+//
+// Returns [ErrMalformed], [ErrInvalidHeader], [ErrAlgorithm], [ErrInvalidKey],
+// or [ErrDecrypt] on failure. Safe for concurrent use.
 func Decrypt(token string, key any) (plaintext []byte, header Header, err error) {
 	c, err := ParseCompact(token)
 	if err != nil {

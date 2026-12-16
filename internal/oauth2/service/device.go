@@ -11,19 +11,41 @@ import (
 	"go.opentelemetry.io/otel/codes"
 )
 
-// DeviceService handles RFC 8628 device authorization.
+// DeviceService handles the OAuth 2.0 Device Authorization Grant device
+// authorization endpoint and end-user verification flow (RFC 8628 sections 3.1
+// through 3.3, https://www.rfc-editor.org/rfc/rfc8628#section-3.1).
+//
+// Invariants:
+//   - Clients, Devices, Generator, Auth, and Clock must be non-nil before
+//     calling methods on DeviceService.
+//   - Struct fields are read-only after initialization.
+//
+// Concurrency: DeviceService is safe for concurrent use by multiple goroutines,
+// provided the injected stores and authenticator are concurrency-safe.
 type DeviceService struct {
-	Clients    oauth2.ClientStore
-	Devices    oauth2.DeviceStore
-	Generator  oauth2.TokenGenerator
-	Auth       oauth2.ResourceOwnerAuthenticator
-	Clock      oauth2.Clock
-	Config     oauth2.ServerConfig
-	Issuer     string
+	// Clients resolves and authenticates clients initiating device flows.
+	Clients oauth2.ClientStore
+	// Devices persists pending device_code/user_code records and approval state.
+	Devices oauth2.DeviceStore
+	// Generator produces high-entropy device_code values.
+	Generator oauth2.TokenGenerator
+	// Auth authenticates the resource owner at the verification URI.
+	Auth oauth2.ResourceOwnerAuthenticator
+	// Clock supplies the current time for device code expiration.
+	Clock oauth2.Clock
+	// Config supplies DeviceCodeTTL and DevicePollInterval.
+	Config oauth2.ServerConfig
+	// Issuer is the authorization server base URL used to construct
+	// verification_uri and verification_uri_complete (RFC 8628 section 3.2).
+	Issuer string
+	// Instrument optionally attaches OpenTelemetry tracing.
 	Instrument *telemetry.Instrumentation
 }
 
-// RequestDeviceAuthorization starts the device flow (RFC 8628 section 3.1).
+// RequestDeviceAuthorization authenticates the client, validates scope and
+// RFC 8707 resource indicators, and issues a device_code, user_code, and
+// verification URIs (RFC 8628 sections 3.1 and 3.2,
+// https://www.rfc-editor.org/rfc/rfc8628#section-3.1).
 func (s *DeviceService) RequestDeviceAuthorization(ctx context.Context, clientID, clientSecret, basicID, basicSecret string, scope oauth2.Scope, resources []string) (*oauth2.DeviceAuthorizationResponse, error) {
 	tr := s.tracer()
 	ctx, span := tr.Start(ctx, "DeviceService.RequestDeviceAuthorization")
@@ -101,7 +123,13 @@ func (s *DeviceService) RequestDeviceAuthorization(ctx context.Context, clientID
 	}, nil
 }
 
-// VerifyUserCode completes end-user authorization in the browser (RFC 8628 section 3.3).
+// VerifyUserCode completes end-user authentication and consent for a pending
+// device authorization using the entered user_code (RFC 8628 section 3.3,
+// https://www.rfc-editor.org/rfc/rfc8628#section-3.3).
+//
+// If the resource owner denies access or fails the client's RFC 8176
+// required_amr policy, the pending device authorization is marked denied so
+// subsequent token endpoint polls return access_denied.
 func (s *DeviceService) VerifyUserCode(ctx context.Context, userCode string) error {
 	tr := s.tracer()
 	ctx, span := tr.Start(ctx, "DeviceService.VerifyUserCode")

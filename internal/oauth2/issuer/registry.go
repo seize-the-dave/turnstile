@@ -9,12 +9,30 @@ import (
 	"go-auth/internal/telemetry"
 )
 
-// Registry maps HTTP Host values to isolated issuer instances.
+// Registry maps normalized (lower-case, trimmed) HTTP Host header values to
+// isolated issuer instances for multi-tenant hostname routing (see
+// ARCHITECTURE.md).
+//
+// Invariants:
+//   - Each registered host maps to exactly one non-nil *Instance; duplicate
+//     host registrations are rejected to prevent tenant ambiguity.
+//
+// Concurrency: Registry is safe for concurrent read access via ByHost once
+// populated (e.g. via LoadRegistry). RegisterHost mutates the internal map
+// without synchronization and must only be called during initialization or
+// single-threaded test setup.
 type Registry struct {
 	byHost map[string]*Instance
 }
 
-// LoadRegistry builds instances from loaded issuer configuration.
+// LoadRegistry constructs a Registry from validated issuer configuration
+// entries, building isolated client stores, key sets, registration policies
+// (RFC 7591 section 3.1.1, https://www.rfc-editor.org/rfc/rfc7591#section-3.1.1),
+// and protected resource metadata (RFC 9728,
+// https://www.rfc-editor.org/rfc/rfc9728) for each issuer (see ARCHITECTURE.md).
+//
+// It returns an error if entries is empty, if any issuer has invalid clients,
+// keys, or registration policy, or if two entries claim the same HTTP Host.
 func LoadRegistry(entries []config.LoadedIssuer, inst *telemetry.Instrumentation) (*Registry, error) {
 	if len(entries) == 0 {
 		return nil, fmt.Errorf("issuer registry: at least one issuer is required")
@@ -37,6 +55,10 @@ func LoadRegistry(entries []config.LoadedIssuer, inst *telemetry.Instrumentation
 				regPolicy.RequireInitialAccessToken = true
 			}
 		}
+		// Security invariant (RFC 7591 section 3.1.1,
+		// https://www.rfc-editor.org/rfc/rfc7591#section-3.1.1): closed registration
+		// must have at least one initial access token configured so registration is
+		// not accidentally unauthenticated or permanently bricked (paraphrase).
 		if regPolicy.RequireInitialAccessToken && len(regPolicy.InitialAccessTokenHashes) == 0 {
 			return nil, fmt.Errorf("%s: registration requires an initial access token or registration_open=true", label)
 		}
@@ -66,6 +88,8 @@ func LoadRegistry(entries []config.LoadedIssuer, inst *telemetry.Instrumentation
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", label, err)
 		}
+		// Security invariant (ARCHITECTURE.md): each Host header value must map to
+		// at most one issuer to prevent cross-tenant routing ambiguity.
 		for _, host := range entry.Hosts {
 			norm := strings.ToLower(strings.TrimSpace(host))
 			if _, dup := reg.byHost[norm]; dup {
@@ -77,7 +101,11 @@ func LoadRegistry(entries []config.LoadedIssuer, inst *telemetry.Instrumentation
 	return reg, nil
 }
 
-// ByHost returns the issuer instance for an HTTP Host header value.
+// ByHost returns the isolated issuer Instance associated with the given HTTP
+// Host header value (matched case-insensitively after trimming whitespace), or
+// (nil, false) if r is nil or the host is not allowlisted (see ARCHITECTURE.md).
+//
+// Safe for concurrent use once Registry construction is complete.
 func (r *Registry) ByHost(host string) (*Instance, bool) {
 	if r == nil {
 		return nil, false
@@ -87,7 +115,10 @@ func (r *Registry) ByHost(host string) (*Instance, bool) {
 	return inst, ok
 }
 
-// RegisterHost adds a host mapping (for tests).
+// RegisterHost adds a normalized host-to-instance mapping to r, returning an
+// error if r is nil, host is empty, inst is nil, or host is already registered.
+// Intended for initialization and test setup; not safe for concurrent use with
+// ByHost.
 func (r *Registry) RegisterHost(host string, inst *Instance) error {
 	if r == nil {
 		return fmt.Errorf("registry is nil")
@@ -106,12 +137,13 @@ func (r *Registry) RegisterHost(host string, inst *Instance) error {
 	return nil
 }
 
-// NewEmptyRegistry returns an empty host registry.
+// NewEmptyRegistry returns an initialized Registry with no host mappings.
 func NewEmptyRegistry() *Registry {
 	return &Registry{byHost: make(map[string]*Instance)}
 }
 
-// MustRegistry builds a registry from instances or panics (tests).
+// MustRegistry constructs a Registry containing a single host mapping and
+// panics if registration fails. Intended for tests.
 func MustRegistry(host string, inst *Instance) *Registry {
 	reg := NewEmptyRegistry()
 	if err := reg.RegisterHost(host, inst); err != nil {

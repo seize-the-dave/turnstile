@@ -7,11 +7,21 @@ import (
 	"strings"
 )
 
-// ValidateRegisteredRedirectURI checks a redirect URI at client registration time.
-// When appType is empty, only absolute URI / no-fragment rules apply (backward compatible).
-// When appType is native (RFC 8252), the URI must be a private-use scheme, loopback http,
-// or claimed https redirect. When appType is web (RFC 10017), https is required except
-// loopback http for local development.
+// ValidateRegisteredRedirectURI validates a redirect_uri at client registration
+// time against RFC 6749 section 3.1.2, RFC 8252 section 7 (native apps), and
+// RFC 10017 (web apps, see ARCHITECTURE.md).
+//
+// RFC 6749 section 3.1.2 (https://www.rfc-editor.org/rfc/rfc6749#section-3.1.2):
+//
+//	"The redirection endpoint URI MUST be an absolute URI as defined by
+//	[RFC3986] Section 4.3."
+//	"The endpoint URI MUST NOT include a fragment component."
+//
+// When appType is empty, only the absolute-URI and no-fragment rules apply
+// (backward compatibility). When appType is ApplicationTypeNative (RFC 8252),
+// only reverse-DNS private-use schemes, loopback HTTP, or claimed HTTPS URIs
+// are accepted. When appType is ApplicationTypeWeb, HTTPS is required except
+// loopback HTTP for local development.
 func ValidateRegisteredRedirectURI(raw string, appType ApplicationType) error {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -50,7 +60,10 @@ func validateNativeRedirectURI(u *url.URL, raw string) error {
 		}
 		return nil
 	default:
-		// Private-use URI scheme (RFC 8252 §7.1): reverse-DNS style scheme containing '.'.
+		// RFC 8252 section 7.1 and section 8.4 (https://www.rfc-editor.org/rfc/rfc8252#section-8.4):
+		//
+		//	"At a minimum, any private-use URI scheme that doesn't contain a
+		//	period character (\".\") SHOULD be rejected."
 		if !strings.Contains(u.Scheme, ".") {
 			return fmt.Errorf("private-use redirect URI scheme %q must contain a '.' (reverse-DNS style)", u.Scheme)
 		}
@@ -80,13 +93,25 @@ func validateWebRedirectURI(u *url.URL) error {
 	}
 }
 
-// AllowsRedirectURI returns true if redirectURI is permitted for the client.
-// Exact string match is required except for loopback redirects (RFC 8252 §7.3),
-// where any port is accepted when scheme, host, path, and query match a registration.
+// AllowsRedirectURI reports whether redirectURI matches a registered redirect
+// URI for c.
+//
+// Security rule: exact string matching is required with no wildcards
+// (RFC 6749 section 3.1.2.3; RFC 9700, see ARCHITECTURE.md), with the sole
+// exception of RFC 8252 section 7.3 loopback IP redirects where any ephemeral
+// port is permitted when scheme, loopback host, path, and query match.
+//
+// RFC 8252 section 7.3 (https://www.rfc-editor.org/rfc/rfc8252#section-7.3):
+//
+//	"The authorization server MUST allow any port to be specified at the time
+//	of the request for loopback IP redirect URIs, to accommodate clients that
+//	obtain an available ephemeral port from the operating system at the time
+//	of the request."
 func (c *Client) AllowsRedirectURI(redirectURI string) bool {
 	if c == nil {
 		return false
 	}
+	// Exact string match (RFC 9700) plus RFC 8252 section 7.3 loopback any-port exception.
 	for _, registered := range c.RedirectURIs {
 		if registered == redirectURI {
 			return true
@@ -98,8 +123,11 @@ func (c *Client) AllowsRedirectURI(redirectURI string) bool {
 	return false
 }
 
-// AllowsPostLogoutRedirectURI returns true if uri is a registered post-logout redirect URI.
-// Matching rules mirror AllowsRedirectURI (exact match, loopback any-port).
+// AllowsPostLogoutRedirectURI reports whether uri matches a registered
+// post_logout_redirect_uri for c (OpenID Connect RP-Initiated Logout 1.0
+// section 2, https://openid.net/specs/openid-connect-rpinitiated-1_0.html#RPLogout).
+// Uses the same exact-match plus RFC 8252 section 7.3 loopback any-port rule
+// as AllowsRedirectURI.
 func (c *Client) AllowsPostLogoutRedirectURI(uri string) bool {
 	if c == nil {
 		return false

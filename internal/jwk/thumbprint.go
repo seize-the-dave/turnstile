@@ -10,14 +10,30 @@ import (
 	"strings"
 )
 
-// ThumbprintSHA256 returns the base64url-encoded SHA-256 JWK thumbprint (RFC 7638).
+// ThumbprintSHA256 returns the base64url-encoded SHA-256 JWK Thumbprint
+// (RFC 7638 section 3, https://www.rfc-editor.org/rfc/rfc7638#section-3).
+//
+// Safe for concurrent use.
 func (k Key) ThumbprintSHA256() (string, error) {
 	return k.Thumbprint(sha256.New)
 }
 
-// Thumbprint returns the base64url-encoded JWK thumbprint using hash constructor h
-// (typically sha256.New). Only required members for the key type are hashed, in
-// lexicographic order (RFC 7638 sections 3.1–3.3).
+// Thumbprint returns the unpadded base64url-encoded JWK Thumbprint computed
+// with hash constructor newHash (typically sha256.New) per RFC 7638 sections
+// 3–3.4 (https://www.rfc-editor.org/rfc/rfc7638#section-3).
+//
+// RFC 7638 section 3:
+//
+//	"Construct a JSON object [RFC7159] containing only the required members
+//	of a JWK representing the key and with no whitespace or line breaks
+//	before or after any syntactic elements and with the required members
+//	ordered lexicographically by the Unicode [UNICODE] code points of the
+//	member names."
+//
+// Optional members such as "kid", "use", and "alg" are excluded so thumbprints
+// remain stable across metadata changes (RFC 7638 section 3.2.2). Returns an
+// error if k.KeyType is unsupported or any required member is empty. Safe for
+// concurrent use.
 func (k Key) Thumbprint(newHash func() hash.Hash) (string, error) {
 	input, err := k.thumbprintInput()
 	if err != nil {
@@ -30,7 +46,11 @@ func (k Key) Thumbprint(newHash func() hash.Hash) (string, error) {
 	return base64.RawURLEncoding.EncodeToString(h.Sum(nil)), nil
 }
 
-// ThumbprintInput returns the UTF-8 JSON object used as the thumbprint hash input.
+// ThumbprintInput returns the canonical UTF-8 JSON object hashed by [Key.Thumbprint]
+// (RFC 7638 sections 3.2–3.3, https://www.rfc-editor.org/rfc/rfc7638#section-3.2).
+//
+// Exposed for debugging and interoperability testing against RFC 7638 test
+// vectors. Safe for concurrent use.
 func (k Key) ThumbprintInput() (string, error) {
 	b, err := k.thumbprintInput()
 	if err != nil {

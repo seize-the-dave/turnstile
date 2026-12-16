@@ -12,20 +12,39 @@ import (
 	"go.opentelemetry.io/otel/codes"
 )
 
-// LogoutService implements OpenID Connect RP-Initiated Logout 1.0 and
-// triggers Front-Channel Logout iframe targets when registered.
+// LogoutService implements OpenID Connect RP-Initiated Logout 1.0
+// (https://openid.net/specs/openid-connect-rpinitiated-1_0.html) and computes
+// iframe notification targets for OpenID Connect Front-Channel Logout 1.0
+// (https://openid.net/specs/openid-connect-frontchannel-1_0.html).
+//
+// Invariants:
+//   - Clients, Tokens, and Keys must be non-nil when validating id_token_hint
+//     or post_logout_redirect_uri.
+//   - Struct fields are read-only after initialization.
+//
+// Concurrency: LogoutService is safe for concurrent use by multiple goroutines,
+// provided the injected stores and KeySet are concurrency-safe.
 type LogoutService struct {
-	Clients    oauth2.ClientStore
-	Tokens     oauth2.TokenStore
-	Sessions   oauth2.SessionStore
-	Keys       *jwa.KeySet
-	Issuer     string
+	// Clients resolves registered post_logout_redirect_uris and frontchannel_logout_uri.
+	Clients oauth2.ClientStore
+	// Tokens revokes outstanding access and refresh tokens for the logged-out subject.
+	Tokens oauth2.TokenStore
+	// Sessions tracks OP sessions (sid) and bound clients for Front-Channel Logout.
+	Sessions oauth2.SessionStore
+	// Keys verifies the signature of id_token_hint JWTs.
+	Keys *jwa.KeySet
+	// Issuer is the canonical OP issuer identifier validated against id_token_hint
+	// and included in Front-Channel Logout iframe URLs.
+	Issuer string
+	// Instrument optionally attaches OpenTelemetry tracing.
 	Instrument *telemetry.Instrumentation
 }
 
-// Logout ends the OP session for the identified end-user and optionally returns a redirect URL.
-// Without a real browser login session, logout revokes outstanding tokens for the subject and
-// returns front-channel logout iframe URLs for RPs bound to the OP session.
+// Logout ends the OP session for the identified End-User, revokes outstanding
+// tokens for the subject, collects OpenID Connect Front-Channel Logout iframe
+// URLs for bound RPs, and validates any post_logout_redirect_uri (OpenID
+// Connect RP-Initiated Logout 1.0 sections 2 and 3,
+// https://openid.net/specs/openid-connect-rpinitiated-1_0.html#RPLogout).
 func (s *LogoutService) Logout(ctx context.Context, req oauth2.LogoutRequest) (*oauth2.LogoutResult, error) {
 	tr := s.tracer()
 	ctx, span := tr.Start(ctx, "LogoutService.Logout")
@@ -38,6 +57,15 @@ func (s *LogoutService) Logout(ctx context.Context, req oauth2.LogoutRequest) (*
 
 	var subject string
 	var sessionID string
+	// OpenID Connect RP-Initiated Logout 1.0 section 2
+	// (https://openid.net/specs/openid-connect-rpinitiated-1_0.html#RPLogout):
+	//
+	//	"If the id_token_hint parameter is present, the OP MUST validate that
+	//	it was the issuer of the ID Token."
+	//
+	//	"When both client_id and id_token_hint are present, the OP MUST verify
+	//	that the Client Identifier matches the one used when issuing the ID
+	//	Token."
 	if hint != "" {
 		tok, err := oauth2.VerifyIDTokenHint(hint, s.Keys, s.Issuer, clientID)
 		if err != nil {
@@ -68,6 +96,10 @@ func (s *LogoutService) Logout(ctx context.Context, req oauth2.LogoutRequest) (*
 		}
 	}
 
+	// OpenID Connect RP-Initiated Logout 1.0 section 3
+	// (https://openid.net/specs/openid-connect-rpinitiated-1_0.html#RedirectionAfterLogout):
+	// prevent open-redirect attacks by requiring post_logout_redirect_uri to
+	// match a pre-registered value for the identified client (paraphrase).
 	if postLogout != "" {
 		if clientID == "" {
 			errObj := oauth2.NewError(oauth2.ErrInvalidRequest, "client_id or id_token_hint required with post_logout_redirect_uri")
@@ -93,6 +125,8 @@ func (s *LogoutService) Logout(ctx context.Context, req oauth2.LogoutRequest) (*
 		return nil, err
 	}
 
+	// Revoke all outstanding tokens for the logged-out subject and terminate the
+	// OP session so stolen or cached tokens cannot be reused after logout.
 	if subject != "" {
 		if err := s.Tokens.RevokeByResourceOwner(ctx, subject, ""); err != nil {
 			errObj := oauth2.NewError(oauth2.ErrServerError, "logout failed")
@@ -161,6 +195,11 @@ func (s *LogoutService) frontChannelLogoutURLs(ctx context.Context, sessionID, i
 		if err != nil || client == nil || strings.TrimSpace(client.FrontChannelLogoutURI) == "" {
 			continue
 		}
+		// OpenID Connect Front-Channel Logout 1.0 section 2
+		// (https://openid.net/specs/openid-connect-frontchannel-1_0.html#RPLogout):
+		//
+		//	"The OP MAY add these query parameters when rendering the logout URI,
+		//	and if either is included, both MUST be:" (iss and sid).
 		if sessionID == "" {
 			// Without sid we cannot satisfy session-required clients, and cannot send iss alone.
 			continue

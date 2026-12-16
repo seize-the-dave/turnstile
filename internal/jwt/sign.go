@@ -7,7 +7,12 @@ import (
 	"go-auth/internal/jws"
 )
 
-// Sign builds a compact JWT signed with alg and key (RFC 7515 + RFC 7519).
+// Sign marshals claims and builds a JWS-signed compact JWT with "typ":"JWT"
+// using alg and key (RFC 7515 section 5.1; RFC 7519 section 7.1,
+// https://www.rfc-editor.org/rfc/rfc7519#section-7.1).
+//
+// Returns [ErrInvalidToken] if alg is nil, or an error from [jws.Sign].
+// Safe for concurrent use when alg is safe for concurrent use.
 func Sign(claims Claims, alg jws.Algorithm, key any) (string, error) {
 	if alg == nil {
 		return "", fmt.Errorf("%w: nil algorithm", ErrInvalidToken)
@@ -20,9 +25,17 @@ func Sign(claims Claims, alg jws.Algorithm, key any) (string, error) {
 	return jws.Sign(header, payload, alg, key)
 }
 
-// ParseAndVerify parses a compact JWT and verifies its JWS signature.
-// Claim validation is separate; call Token.Validate / Claims.Validate after this.
+// ParseAndVerify cryptographically verifies the JWS signature of tokenString
+// before unmarshaling its JWT Claims Set (RFC 7515 section 5.2; RFC 7519
+// section 7.2, https://www.rfc-editor.org/rfc/rfc7519#section-7.2; RFC 8725
+// section 3.3, https://www.rfc-editor.org/rfc/rfc8725#section-3.3).
+//
+// Registered claim validation is separate; callers should invoke
+// [Token.Validate] or [Claims.Validate] (or use [Verifier.Verify]) after this
+// function succeeds. Safe for concurrent use when opts is safe for concurrent use.
 func ParseAndVerify(tokenString string, opts jws.VerifyOptions) (*Token, error) {
+	// RFC 8725 section 3.3: verify the JWS signature BEFORE unmarshaling or
+	// trusting any claims in the payload.
 	compact, err := jws.Verify(tokenString, opts)
 	if err != nil {
 		return nil, err

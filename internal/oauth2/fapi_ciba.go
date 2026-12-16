@@ -10,12 +10,18 @@ import (
 	"go-auth/internal/jws"
 )
 
-// FAPICIBAMaxRequestLifetime is the maximum allowed lifetime of a FAPI CIBA
-// signed authentication request (FAPI CIBA Profile §5.2.2 #13: 60 minutes).
+// FAPICIBAMaxRequestLifetime is the maximum allowed validity window (60
+// minutes) for a signed FAPI CIBA authentication request object
+// (FAPI CIBA Profile section 5.2.2,
+// https://openid.net/specs/openid-financial-api-ciba-ID1.html#authorization-server,
+// paraphrase: nbf must not be more than 60 minutes in the past and exp-nbf
+// must not exceed 60 minutes).
 const FAPICIBAMaxRequestLifetime = 60 * time.Minute
 
-// ClientAllowsFAPICIBAAuth reports whether the client's token_endpoint_auth_method
-// satisfies FAPI CIBA Profile §5.2.2 (mTLS or private_key_jwt).
+// ClientAllowsFAPICIBAAuth reports whether c uses a strong asymmetric client
+// authentication method permitted by FAPI CIBA Profile section 5.2.2
+// (https://openid.net/specs/openid-financial-api-ciba-ID1.html#authorization-server):
+// tls_client_auth, self_signed_tls_client_auth, or private_key_jwt (paraphrase).
 func ClientAllowsFAPICIBAAuth(c *Client) bool {
 	if c == nil {
 		return false
@@ -28,8 +34,10 @@ func ClientAllowsFAPICIBAAuth(c *Client) bool {
 	}
 }
 
-// ValidateFAPICIBAClient checks that the client meets FAPI CIBA Profile
-// authentication and delivery mode requirements.
+// ValidateFAPICIBAClient verifies that c satisfies FAPI CIBA Profile section
+// 5.2.2 client authentication and token delivery mode restrictions
+// (https://openid.net/specs/openid-financial-api-ciba-ID1.html#authorization-server,
+// paraphrase: push delivery mode is prohibited and asymmetric client auth is required).
 func ValidateFAPICIBAClient(c *Client) error {
 	if c == nil {
 		return NewError(ErrInvalidClient, "unknown client")
@@ -44,7 +52,10 @@ func ValidateFAPICIBAClient(c *Client) error {
 }
 
 // ValidateFAPICIBASenderConstrained verifies that a FAPI CIBA token request
-// presents either a DPoP proof (RFC 9449) or an mTLS client certificate (RFC 8705).
+// presents a sender-constraining proof — either a DPoP proof (RFC 9449) or an
+// mTLS client certificate (RFC 8705) — as required by FAPI CIBA Profile
+// section 5.2.2 (https://openid.net/specs/openid-financial-api-ciba-ID1.html#authorization-server,
+// paraphrase).
 func ValidateFAPICIBASenderConstrained(proof *DPoPProof, clientCert *x509.Certificate) error {
 	if proof == nil && clientCert == nil {
 		return NewError(ErrInvalidRequest, "FAPI CIBA requires sender-constrained access tokens (mTLS or DPoP)")
@@ -53,24 +64,45 @@ func ValidateFAPICIBASenderConstrained(proof *DPoPProof, clientCert *x509.Certif
 }
 
 // CIBARequestClaims holds backchannel authentication parameters extracted from
-// a signed CIBA request JWT (OpenID CIBA Core §7.1.1 / FAPI CIBA Profile §5.2.2).
+// a signed CIBA request object JWT
+// (OpenID CIBA Core 1.0 section 7.1.1,
+// https://openid.net/specs/openid-client-initiated-backchannel-authentication-core-1_0.html#signed_authentication_request;
+// FAPI CIBA Profile section 5.2.2).
 type CIBARequestClaims struct {
-	Scope           Scope
-	LoginHint       string
-	IDTokenHint     string
-	LoginHintToken  string
-	BindingMessage  string
-	UserCode        string
+	// Scope is the requested access scope.
+	Scope Scope
+	// LoginHint identifies the end-user via an email, phone, or subject hint.
+	LoginHint string
+	// IDTokenHint is a previously issued ID Token identifying the end-user.
+	IDTokenHint string
+	// LoginHintToken is an external signed token identifying the end-user.
+	LoginHintToken string
+	// BindingMessage is the human-readable message binding consumption and
+	// authentication devices.
+	BindingMessage string
+	// UserCode is the optional user-entered secret code.
+	UserCode string
+	// RequestedExpiry is the client-requested auth_req_id lifetime in seconds.
 	RequestedExpiry int
-	Resources       []string
-	Nonce           string
-	ACRValues       []string
-	JTI             string
+	// Resources are optional RFC 8707 resource indicators.
+	Resources []string
+	// Nonce is an optional nonce for ID Token binding.
+	Nonce string
+	// ACRValues lists requested ACR values in preference order.
+	ACRValues []string
+	// JTI is the unique JWT ID of the signed request object (required in FAPI CIBA).
+	JTI string
 }
 
 // ExpandCIBARequestObject verifies a signed CIBA backchannel authentication
-// request JWT and extracts its parameters. When fapiStrict is true, FAPI CIBA
-// Profile §5.2.2 constraints (iat, nbf, jti, max 60m lifetime) are enforced.
+// request object JWT against client.JWKS and extracts its claims
+// (OpenID CIBA Core 1.0 section 7.1.1,
+// https://openid.net/specs/openid-client-initiated-backchannel-authentication-core-1_0.html#signed_authentication_request).
+//
+// When fapiStrict is true, enforces FAPI CIBA Profile section 5.2.2 constraints
+// (https://openid.net/specs/openid-financial-api-ciba-ID1.html#authorization-server,
+// paraphrase): iat, nbf, exp, and jti are mandatory, iat/nbf must not be in the
+// future, and the lifetime window must not exceed FAPICIBAMaxRequestLifetime.
 func ExpandCIBARequestObject(requestJWT string, client *Client, issuer string, now time.Time, fapiStrict bool) (CIBARequestClaims, error) {
 	if requestJWT == "" {
 		return CIBARequestClaims{}, NewError(ErrInvalidRequest, "request is required")

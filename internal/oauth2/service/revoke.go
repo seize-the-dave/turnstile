@@ -8,7 +8,16 @@ import (
 	"go.opentelemetry.io/otel/codes"
 )
 
-// Revoke revokes an access or refresh token (RFC 7009).
+// Revoke authenticates the requesting client and revokes the presented access
+// or refresh token per RFC 7009 section 2.1 and 2.2
+// (https://www.rfc-editor.org/rfc/rfc7009#section-2.1).
+//
+// RFC 7009 section 2.2:
+//
+//	"Note: invalid tokens do not cause an error response since the client
+//	cannot handle such an error in a reasonable way. Moreover, the purpose
+//	of the revocation request, invalidating the particular token, is
+//	already achieved."
 func (s *TokenService) Revoke(ctx context.Context, req oauth2.RevokeRequest, basicClientID, basicClientSecret string) error {
 	tr := s.tracer()
 	ctx, span := tr.Start(ctx, "TokenService.Revoke")
@@ -26,6 +35,10 @@ func (s *TokenService) Revoke(ctx context.Context, req oauth2.RevokeRequest, bas
 		return err
 	}
 
+	// RFC 7009 section 2.1 (https://www.rfc-editor.org/rfc/rfc7009#section-2.1):
+	// authenticate the client and pass its client_id to TokenStore.RevokeToken
+	// so the store verifies that the token "was issued to the client making
+	// the revocation request" before invalidating it.
 	authReq := oauth2.TokenRequest{ClientID: req.ClientID, ClientSecret: req.ClientSecret}
 	client, err := s.authenticateClient(ctx, authReq, basicClientID, basicClientSecret)
 	if err != nil {

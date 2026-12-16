@@ -10,6 +10,12 @@ import (
 	"go-auth/internal/oauth2/service"
 )
 
+// handleDeviceAuthorization handles POST /device_authorization per RFC 8628
+// section 3.1 (https://www.rfc-editor.org/rfc/rfc8628#section-3.1) and section
+// 3.2 (https://www.rfc-editor.org/rfc/rfc8628#section-3.2), returning a JSON
+// payload with device_code, user_code, verification_uri, expires_in, and
+// interval with Cache-Control: no-store to prevent caching of device codes
+// (paraphrase).
 func (s *Server) handleDeviceAuthorization(w http.ResponseWriter, r *http.Request) {
 	if ct := r.Header.Get("Content-Type"); ct != "" && !strings.HasPrefix(ct, "application/x-www-form-urlencoded") {
 		writeTokenError(w, oauth2.NewError(oauth2.ErrInvalidRequest, "content-type must be application/x-www-form-urlencoded"), false)
@@ -49,6 +55,11 @@ func (s *Server) handleDeviceAuthorization(w http.ResponseWriter, r *http.Reques
 	_ = writeJSON(w, deviceAuthorizationResponseJSON(resp))
 }
 
+// handleDeviceVerification serves the user verification endpoint at
+// GET/POST /device per RFC 8628 section 3.3
+// (https://www.rfc-editor.org/rfc/rfc8628#section-3.3), allowing the resource
+// owner to enter and approve a user_code. All user-supplied values are HTML-
+// escaped before rendering to prevent reflected XSS.
 func (s *Server) handleDeviceVerification(w http.ResponseWriter, r *http.Request) {
 	inst, ok := IssuerInstanceFromContext(r.Context())
 	if !ok {

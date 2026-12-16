@@ -1,4 +1,41 @@
-// Package memory provides in-memory OAuth 2.0 storage implementations for development and testing.
+// Package memory provides concurrency-safe in-memory implementations of the
+// authorization server storage interfaces defined in package oauth2 for
+// development, demos, and automated tests.
+//
+// Security and concurrency invariants:
+//   - All stores guard internal maps with [sync.Mutex] or [sync.RWMutex] and
+//     are safe for concurrent use by multiple goroutines.
+//   - Secrets and bearer credentials (authorization codes, opaque access and
+//     refresh tokens, device codes, and CIBA auth_req_id values) are indexed by
+//     SHA-256 digest via [oauth2.HashToken] rather than plaintext so memory
+//     dumps or debug logs do not expose raw credentials (ARCHITECTURE.md).
+//   - Returned records are defensively copied where callers might mutate slices
+//     or structs.
+//
+// Standards supported by these stores:
+//   - RFC 6749: OAuth 2.0 Authorization Framework
+//     (https://www.rfc-editor.org/rfc/rfc6749) — clients, codes, tokens
+//   - RFC 7009: OAuth 2.0 Token Revocation
+//     (https://www.rfc-editor.org/rfc/rfc7009)
+//   - RFC 7591 / RFC 7592: Dynamic Client Registration & Management
+//     (https://www.rfc-editor.org/rfc/rfc7591, https://www.rfc-editor.org/rfc/rfc7592)
+//   - RFC 7662: OAuth 2.0 Token Introspection
+//     (https://www.rfc-editor.org/rfc/rfc7662)
+//   - RFC 8176: Authentication Method Reference Values
+//     (https://www.rfc-editor.org/rfc/rfc8176) — FixedAuthenticator default "pwd"
+//   - RFC 8628: Device Authorization Grant
+//     (https://www.rfc-editor.org/rfc/rfc8628)
+//   - RFC 9126: Pushed Authorization Requests (PAR)
+//     (https://www.rfc-editor.org/rfc/rfc9126)
+//   - RFC 9470: Step-Up Authentication Challenge Protocol
+//     (https://www.rfc-editor.org/rfc/rfc9470)
+//   - OpenID Connect Front-Channel Logout 1.0
+//     (https://openid.net/specs/openid-connect-frontchannel-1_0.html)
+//   - OpenID Connect CIBA Core 1.0
+//     (https://openid.net/specs/openid-client-initiated-backchannel-authentication-core-1_0.html)
+//
+// See ARCHITECTURE.md "Extension points" for replacing these stores in
+// production.
 package memory
 
 import (
@@ -11,23 +48,33 @@ import (
 	"go-auth/internal/oauth2"
 )
 
-// ClientStore holds registered clients in memory.
+// ClientStore holds registered OAuth 2.0 clients in memory, implementing
+// [oauth2.ClientStore] for both static configuration and RFC 7591 / RFC 7592
+// dynamic client registration (https://www.rfc-editor.org/rfc/rfc7591,
+// https://www.rfc-editor.org/rfc/rfc7592).
+//
+// All methods are safe for concurrent use; reads acquire mu.RLock and writes
+// acquire mu.Lock, and stored/returned records are deep-copied to prevent
+// unsynchronized slice mutation.
 type ClientStore struct {
 	mu      sync.RWMutex
 	clients map[string]*oauth2.Client
 }
 
-// NewClientStore returns an empty client store.
+// NewClientStore returns an empty, concurrency-safe [*ClientStore].
 func NewClientStore() *ClientStore {
 	return &ClientStore{clients: make(map[string]*oauth2.Client)}
 }
 
-// Register adds or replaces a client.
+// Register adds or replaces a static client in the store, ignoring validation
+// errors. Prefer [ClientStore.SaveClient] when handling dynamic registrations.
 func (s *ClientStore) Register(c *oauth2.Client) {
 	_ = s.SaveClient(context.Background(), c)
 }
 
-// SaveClient implements oauth2.ClientStore.
+// SaveClient implements [oauth2.ClientStore] by defensively copying and storing
+// c under mu.Lock. Returns [oauth2.ErrInvalidClientMetadata] if c or c.ID is
+// empty.
 func (s *ClientStore) SaveClient(_ context.Context, c *oauth2.Client) error {
 	if c == nil || c.ID == "" {
 		return oauth2.NewError(oauth2.ErrInvalidClientMetadata, "client_id is required")
@@ -63,7 +110,9 @@ func (s *ClientStore) SaveClient(_ context.Context, c *oauth2.Client) error {
 	return nil
 }
 
-// DeleteClient implements oauth2.ClientStore.
+// DeleteClient implements [oauth2.ClientStore] by removing clientID under
+// mu.Lock for RFC 7592 section 2.3 client deprovisioning
+// (https://www.rfc-editor.org/rfc/rfc7592#section-2.3).
 func (s *ClientStore) DeleteClient(_ context.Context, clientID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -71,7 +120,8 @@ func (s *ClientStore) DeleteClient(_ context.Context, clientID string) error {
 	return nil
 }
 
-// GetClient implements oauth2.ClientStore.
+// GetClient implements [oauth2.ClientStore] by returning a defensive copy of
+// clientID under mu.RLock, or [oauth2.ErrInvalidClient] if not found.
 func (s *ClientStore) GetClient(_ context.Context, clientID string) (*oauth2.Client, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -108,18 +158,23 @@ type codeEntry struct {
 	plainHash []byte
 }
 
-// CodeStore stores authorization codes.
+// CodeStore stores single-use OAuth 2.0 authorization codes in memory per
+// RFC 6749 section 4.1.2 (https://www.rfc-editor.org/rfc/rfc6749#section-4.1.2).
+//
+// Codes are keyed by their SHA-256 hash so raw codes are not retained at rest,
+// and all methods are guarded by mu for concurrent access.
 type CodeStore struct {
 	mu    sync.Mutex
 	codes map[string]codeEntry // keyed by hash of plain code
 }
 
-// NewCodeStore returns an empty code store.
+// NewCodeStore returns an empty, concurrency-safe [*CodeStore].
 func NewCodeStore() *CodeStore {
 	return &CodeStore{codes: make(map[string]codeEntry)}
 }
 
-// SaveCode implements oauth2.CodeStore.
+// SaveCode implements [oauth2.CodeStore] by indexing rec under the SHA-256
+// digest of plainCode while holding mu.
 func (s *CodeStore) SaveCode(_ context.Context, plainCode string, rec *oauth2.AuthorizationCode) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -128,7 +183,11 @@ func (s *CodeStore) SaveCode(_ context.Context, plainCode string, rec *oauth2.Au
 	return nil
 }
 
-// ConsumeCode implements oauth2.CodeStore.
+// ConsumeCode implements [oauth2.CodeStore], atomically deleting the code under
+// mu to enforce single-use semantics per RFC 6749 section 4.1.2
+// (https://www.rfc-editor.org/rfc/rfc6749#section-4.1.2) and RFC 9700
+// (https://www.rfc-editor.org/rfc/rfc9700) (paraphrase). Returns
+// [oauth2.ErrInvalidGrant] if the code does not exist or has expired.
 func (s *CodeStore) ConsumeCode(_ context.Context, plainCode string) (*oauth2.AuthorizationCode, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -144,7 +203,12 @@ func (s *CodeStore) ConsumeCode(_ context.Context, plainCode string) (*oauth2.Au
 	return ent.rec, nil
 }
 
-// TokenStore stores access and refresh tokens and code issue records.
+// TokenStore stores opaque access tokens, refresh tokens, and authorization
+// code issuance records in memory, implementing [oauth2.TokenStore].
+//
+// Tokens are indexed by SHA-256 digest (ARCHITECTURE.md "Additional controls")
+// and all operations acquire mu so concurrent token issuance, refresh rotation,
+// revocation (RFC 7009), and introspection (RFC 7662) are atomic.
 type TokenStore struct {
 	mu sync.Mutex
 
@@ -153,7 +217,7 @@ type TokenStore struct {
 	issued  map[string]oauth2.CodeIssueRecord
 }
 
-// NewTokenStore returns an empty token store.
+// NewTokenStore returns an empty, concurrency-safe [*TokenStore].
 func NewTokenStore() *TokenStore {
 	return &TokenStore{
 		access:  make(map[string]*oauth2.AccessToken),
@@ -164,7 +228,8 @@ func NewTokenStore() *TokenStore {
 
 func accessKey(plain string) string { return string(oauth2.HashToken(plain)) }
 
-// SaveAccessToken implements oauth2.TokenStore.
+// SaveAccessToken implements [oauth2.TokenStore] by storing rec under the
+// SHA-256 hash of plainToken while holding mu.
 func (s *TokenStore) SaveAccessToken(_ context.Context, plainToken string, rec *oauth2.AccessToken) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -172,7 +237,8 @@ func (s *TokenStore) SaveAccessToken(_ context.Context, plainToken string, rec *
 	return nil
 }
 
-// SaveRefreshToken implements oauth2.TokenStore.
+// SaveRefreshToken implements [oauth2.TokenStore] by storing rec under the
+// SHA-256 hash of plainToken while holding mu.
 func (s *TokenStore) SaveRefreshToken(_ context.Context, plainToken string, rec *oauth2.RefreshToken) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -180,7 +246,8 @@ func (s *TokenStore) SaveRefreshToken(_ context.Context, plainToken string, rec 
 	return nil
 }
 
-// GetRefreshToken implements oauth2.TokenStore.
+// GetRefreshToken implements [oauth2.TokenStore] by looking up plainToken under
+// mu, evicting and rejecting expired tokens with [oauth2.ErrInvalidGrant].
 func (s *TokenStore) GetRefreshToken(_ context.Context, plainToken string) (*oauth2.RefreshToken, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -195,7 +262,8 @@ func (s *TokenStore) GetRefreshToken(_ context.Context, plainToken string) (*oau
 	return rec, nil
 }
 
-// DeleteRefreshToken implements oauth2.TokenStore.
+// DeleteRefreshToken implements [oauth2.TokenStore] by removing plainToken
+// under mu during refresh token rotation (RFC 9700, ARCHITECTURE.md).
 func (s *TokenStore) DeleteRefreshToken(_ context.Context, plainToken string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -203,7 +271,10 @@ func (s *TokenStore) DeleteRefreshToken(_ context.Context, plainToken string) er
 	return nil
 }
 
-// RevokeByAccessTokenHash implements oauth2.TokenStore.
+// RevokeByAccessTokenHash implements [oauth2.TokenStore] by removing the access
+// token and its linked refresh token under mu (used for authorization code
+// replay revocation per RFC 6749 section 4.1.2,
+// https://www.rfc-editor.org/rfc/rfc6749#section-4.1.2).
 func (s *TokenStore) RevokeByAccessTokenHash(_ context.Context, accessHash []byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -219,7 +290,8 @@ func (s *TokenStore) revokeAccessHashLocked(key string) error {
 	return nil
 }
 
-// RevokeByRefreshTokenHash implements oauth2.TokenStore.
+// RevokeByRefreshTokenHash implements [oauth2.TokenStore] by removing the
+// refresh token and all access tokens derived from it under mu.
 func (s *TokenStore) RevokeByRefreshTokenHash(_ context.Context, refreshHash []byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -238,7 +310,11 @@ func (s *TokenStore) revokeRefreshHashLocked(rh string) error {
 	return nil
 }
 
-// RevokeToken implements oauth2.TokenStore.
+// RevokeToken implements [oauth2.TokenStore] for RFC 7009 section 2.1
+// (https://www.rfc-editor.org/rfc/rfc7009#section-2.1). Under mu, it checks the
+// hinted token table first and falls back to the other table, only revoking
+// tokens bound to clientID so one client cannot revoke another client's tokens
+// (paraphrase). Unknown tokens succeed silently per RFC 7009 section 2.2.
 func (s *TokenStore) RevokeToken(_ context.Context, plainToken string, hint oauth2.TokenTypeHint, clientID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -270,7 +346,10 @@ func (s *TokenStore) RevokeToken(_ context.Context, plainToken string, hint oaut
 	return nil
 }
 
-// IntrospectToken implements oauth2.TokenStore.
+// IntrospectToken implements [oauth2.TokenStore] for RFC 7662 section 2.2
+// (https://www.rfc-editor.org/rfc/rfc7662#section-2.2). Under mu, it resolves
+// plainToken by SHA-256 hash using hint as a search-order optimization and
+// returns {Active: false} for unknown or expired tokens.
 func (s *TokenStore) IntrospectToken(_ context.Context, plainToken string, hint oauth2.TokenTypeHint, now time.Time) (oauth2.IntrospectionResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -377,7 +456,9 @@ func introspectionFromRefresh(rec *oauth2.RefreshToken) oauth2.IntrospectionResu
 	return res
 }
 
-// RevokeClientTokens implements oauth2.TokenStore.
+// RevokeClientTokens implements [oauth2.TokenStore] by removing all access and
+// refresh tokens belonging to clientID under mu, used during RFC 7592 section
+// 2.3 client deletion (https://www.rfc-editor.org/rfc/rfc7592#section-2.3).
 func (s *TokenStore) RevokeClientTokens(_ context.Context, clientID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -394,7 +475,10 @@ func (s *TokenStore) RevokeClientTokens(_ context.Context, clientID string) erro
 	return nil
 }
 
-// RevokeByResourceOwner implements oauth2.TokenStore.
+// RevokeByResourceOwner implements [oauth2.TokenStore] by revoking all tokens
+// for subject (optionally scoped to clientID) under mu during OpenID Connect
+// RP-Initiated Logout 1.0
+// (https://openid.net/specs/openid-connect-rpinitiated-1_0.html).
 func (s *TokenStore) RevokeByResourceOwner(_ context.Context, subject, clientID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -419,7 +503,10 @@ func (s *TokenStore) RevokeByResourceOwner(_ context.Context, subject, clientID 
 	return nil
 }
 
-// MarkCodeIssued implements oauth2.TokenStore.
+// MarkCodeIssued implements [oauth2.TokenStore] by recording the tokens issued
+// for codePlain (keyed by SHA-256 digest) under mu so authorization code replay
+// can revoke previously issued tokens per RFC 6749 section 4.1.2
+// (https://www.rfc-editor.org/rfc/rfc6749#section-4.1.2).
 func (s *TokenStore) MarkCodeIssued(_ context.Context, codePlain string, rec oauth2.CodeIssueRecord) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -427,7 +514,8 @@ func (s *TokenStore) MarkCodeIssued(_ context.Context, codePlain string, rec oau
 	return nil
 }
 
-// GetCodeIssue implements oauth2.TokenStore.
+// GetCodeIssue implements [oauth2.TokenStore] by returning a copy of the
+// issuance record for codePlain under mu, or (nil, false, nil) if never issued.
 func (s *TokenStore) GetCodeIssue(_ context.Context, codePlain string) (*oauth2.CodeIssueRecord, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -439,9 +527,16 @@ func (s *TokenStore) GetCodeIssue(_ context.Context, codePlain string) (*oauth2.
 	return &cp, true, nil
 }
 
-// FixedAuthenticator grants access for a fixed resource owner (demo / tests).
-// When AMR is empty, authentication is reported as password-based (RFC 8176 "pwd").
-// When ACR is empty and acr_values are requested, the first requested value is used (demo step-up).
+// FixedAuthenticator is a demo/test [oauth2.ResourceOwnerAuthenticator] that
+// grants (or denies when Deny is true) access for a fixed resource owner
+// (see ARCHITECTURE.md "Extension points").
+//
+// When AMR is empty, authentication is reported as password-based ("pwd") per
+// RFC 8176 section 2 (https://www.rfc-editor.org/rfc/rfc8176#section-2). When
+// ACR is empty and acr_values are requested per RFC 9470
+// (https://www.rfc-editor.org/rfc/rfc9470), the first requested value is
+// echoed; otherwise [oauth2.ACRBronze] is used. Safe for concurrent use as a
+// value receiver.
 type FixedAuthenticator struct {
 	Owner    string
 	Deny     bool
@@ -450,7 +545,8 @@ type FixedAuthenticator struct {
 	AuthTime time.Time // optional; zero means "just authenticated"
 }
 
-// Authenticate implements oauth2.ResourceOwnerAuthenticator.
+// Authenticate implements [oauth2.ResourceOwnerAuthenticator] for demo and
+// test flows.
 func (a FixedAuthenticator) Authenticate(_ context.Context, req oauth2.AuthenticationRequest) (oauth2.AuthenticationResult, error) {
 	if a.Deny {
 		return oauth2.AuthenticationResult{Denied: true}, nil

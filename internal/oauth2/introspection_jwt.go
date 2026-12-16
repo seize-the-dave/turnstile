@@ -10,18 +10,31 @@ import (
 	"go-auth/internal/jwt"
 )
 
-// MediaTypeTokenIntrospectionJWT is the RFC 9701 introspection JWT media type.
+// MediaTypeTokenIntrospectionJWT is the HTTP Accept and Content-Type media type
+// for JWT-encoded token introspection responses
+// (RFC 9701 section 5, https://www.rfc-editor.org/rfc/rfc9701#section-5).
 const MediaTypeTokenIntrospectionJWT = "application/token-introspection+jwt"
 
-// IntrospectionJWTClaims are top-level claims for an RFC 9701 response JWT.
+// IntrospectionJWTClaims represents the top-level JWT claims set of an RFC 9701
+// introspection response (RFC 9701 section 5, https://www.rfc-editor.org/rfc/rfc9701#section-5).
+//
+// RFC 9701 section 5:
+//
+//	"The separation of the introspection response members into a dedicated
+//	JSON object containing a JWT claim is intended to prevent conflict and
+//	confusion with top-level JWT claims that may bear the same name."
 type IntrospectionJWTClaims struct {
-	Issuer             string           `json:"iss"`
-	Audience           string           `json:"aud"`
-	IssuedAt           *jwt.NumericDate `json:"iat"`
-	TokenIntrospection map[string]any   `json:"token_introspection"`
+	// Issuer is the authorization server's issuer URL ("iss").
+	Issuer string `json:"iss"`
+	// Audience identifies the requesting resource server ("aud").
+	Audience string `json:"aud"`
+	// IssuedAt is the timestamp when the introspection response JWT was minted ("iat").
+	IssuedAt *jwt.NumericDate `json:"iat"`
+	// TokenIntrospection is the nested RFC 7662 section 2.2 introspection object.
+	TokenIntrospection map[string]any `json:"token_introspection"`
 }
 
-// MarshalJSON encodes introspection JWT claims.
+// MarshalJSON encodes IntrospectionJWTClaims into its RFC 9701 JSON claims object.
 func (c IntrospectionJWTClaims) MarshalJSON() ([]byte, error) {
 	m := map[string]any{
 		"iss":                 c.Issuer,
@@ -34,8 +47,14 @@ func (c IntrospectionJWTClaims) MarshalJSON() ([]byte, error) {
 	return json.Marshal(m)
 }
 
-// BuildTokenIntrospectionObject maps an IntrospectionResult to the nested claim object.
-// When inactive, only "active": false is included (RFC 9701).
+// BuildTokenIntrospectionObject converts r into the nested
+// "token_introspection" JSON object (RFC 9701 section 5,
+// https://www.rfc-editor.org/rfc/rfc9701#section-5; RFC 7662 section 2.2).
+//
+// RFC 9701 section 5:
+//
+//	"the authorization server MUST set the value of the active member in the
+//	token_introspection claim to false and MUST NOT include other members."
 func BuildTokenIntrospectionObject(r IntrospectionResult) map[string]any {
 	if !r.Active {
 		return map[string]any{"active": false}
@@ -85,7 +104,15 @@ func BuildTokenIntrospectionObject(r IntrospectionResult) map[string]any {
 	return out
 }
 
-// SignTokenIntrospectionJWT signs an RFC 9701 introspection response.
+// SignTokenIntrospectionJWT signs result as a compact JWS with header
+// typ="token-introspection+jwt" (RFC 9701 section 5,
+// https://www.rfc-editor.org/rfc/rfc9701#section-5).
+//
+// RFC 9701 section 5:
+//
+//	"set the Content-Type HTTP header field to
+//	\"application/token-introspection+jwt\" and the JWT typ (\"type\") header
+//	parameter to \"token-introspection+jwt\"."
 func SignTokenIntrospectionJWT(keys *jwa.KeySet, issuer, audience string, now time.Time, result IntrospectionResult) (string, error) {
 	if keys == nil {
 		return "", fmt.Errorf("oauth2: signing keys required for JWT introspection response")

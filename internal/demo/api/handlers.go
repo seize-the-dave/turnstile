@@ -1,3 +1,21 @@
+// Package api implements the protected resource server bundled with the
+// Turnstile demo playground, validating JWT access tokens via AS JWKS and
+// serving RFC 9728 metadata and RFC 9470 step-up challenges.
+//
+// Standards implemented:
+//   - RFC 6750: OAuth 2.0 Bearer Token Usage
+//     (https://www.rfc-editor.org/rfc/rfc6750)
+//   - RFC 7517: JSON Web Key (JWK) (https://www.rfc-editor.org/rfc/rfc7517)
+//   - RFC 8707: Resource Indicators (https://www.rfc-editor.org/rfc/rfc8707) —
+//     exact audience validation on /api/me
+//   - RFC 9068: JWT Profile for OAuth 2.0 Access Tokens
+//     (https://www.rfc-editor.org/rfc/rfc9068)
+//   - RFC 9470: OAuth 2.0 Step Up Authentication Challenge Protocol
+//     (https://www.rfc-editor.org/rfc/rfc9470) — /api/step-up
+//   - RFC 9728: OAuth 2.0 Protected Resource Metadata
+//     (https://www.rfc-editor.org/rfc/rfc9728) — /.well-known/oauth-protected-resource
+//
+// See AGENTS.md and ARCHITECTURE.md for demo resource server conventions.
 package api
 
 import (
@@ -11,7 +29,9 @@ import (
 	"go-auth/pkg/oauth2/bearer"
 )
 
-// RoutesConfig wires the demo resource server.
+// RoutesConfig configures the demo protected resource server mounted by
+// [MountProtected], including the RFC 8707 RequiredAudience, RFC 9728
+// ResourceMetadata URL, and RFC 6750 [*bearer.Validator].
 type RoutesConfig struct {
 	Issuer           string
 	Resource         string
@@ -20,7 +40,13 @@ type RoutesConfig struct {
 	RequiredAudience string
 }
 
-// MountProtected registers RFC 9728 metadata and /api/* routes on mux.
+// MountProtected registers the RFC 9728 protected resource metadata endpoint
+// (GET /.well-known/oauth-protected-resource,
+// https://www.rfc-editor.org/rfc/rfc9728#section-3), the Bearer-protected
+// GET /api/me endpoint (enforcing RFC 8707 audience matching), and the
+// GET /api/step-up endpoint (issuing RFC 9470 section 3
+// insufficient_user_authentication challenges,
+// https://www.rfc-editor.org/rfc/rfc9470#section-3, when acr is below silver).
 func MountProtected(mux *http.ServeMux, cfg RoutesConfig) {
 	metaURL := cfg.ResourceMetadata
 	if metaURL == "" && cfg.Resource != "" {
@@ -34,12 +60,12 @@ func MountProtected(mux *http.ServeMux, cfg RoutesConfig) {
 		as = []string{cfg.Issuer}
 	}
 	doc, err := oauth2.BuildProtectedResourceMetadata(oauth2.ProtectedResourceMetadataOptions{
-		Resource:             cfg.Resource,
-		AuthorizationServers: as,
-		ScopesSupported:      []string{"openid", "profile", "email"},
-		ResourceName:         "Turnstile demo API",
+		Resource:              cfg.Resource,
+		AuthorizationServers:  as,
+		ScopesSupported:       []string{"openid", "profile", "email"},
+		ResourceName:          "Turnstile demo API",
 		ResourceDocumentation: "Demo resource server bundled with cmd/demo",
-		WithDefaults:         true,
+		WithDefaults:          true,
 	})
 	if err != nil {
 		doc = oauth2.ProtectedResourceMetadata{Resource: cfg.Resource}
@@ -109,7 +135,9 @@ func stepUpSatisfied(acr string) bool {
 	}
 }
 
-// ClaimsSummary returns a shallow map of JWT claims for debugging.
+// ClaimsSummary returns a shallow map of RFC 7519 registered (iss, sub, aud,
+// exp, https://www.rfc-editor.org/rfc/rfc7519#section-4.1) and private JWT
+// claims for playground debugging output, or nil if tok is nil.
 func ClaimsSummary(tok *jwt.Token) map[string]any {
 	if tok == nil {
 		return nil

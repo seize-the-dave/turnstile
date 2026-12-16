@@ -1,4 +1,17 @@
-// Command demo runs the Turnstile OAuth playground (web client + resource server).
+// Command demo runs the Turnstile OAuth 2.0 / OpenID Connect playground
+// combining an interactive web client and a protected resource server on a
+// single Go-only HTTP server (default :9000).
+//
+// Standards exercised by the playground:
+//   - RFC 6749: OAuth 2.0 Authorization Framework
+//     (https://www.rfc-editor.org/rfc/rfc6749)
+//   - RFC 7636: PKCE (https://www.rfc-editor.org/rfc/rfc7636)
+//   - RFC 8707: Resource Indicators (https://www.rfc-editor.org/rfc/rfc8707)
+//   - RFC 9126: PAR (https://www.rfc-editor.org/rfc/rfc9126)
+//   - RFC 9470: Step-Up Authentication (https://www.rfc-editor.org/rfc/rfc9470)
+//   - RFC 9728: Protected Resource Metadata (https://www.rfc-editor.org/rfc/rfc9728)
+//   - OpenID Connect Core 1.0, Discovery 1.0, RP-Initiated & Front-Channel Logout, CIBA
+//   - See AGENTS.md and ARCHITECTURE.md for playground scope and defaults.
 package main
 
 import (

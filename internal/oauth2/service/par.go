@@ -12,30 +12,58 @@ import (
 	"go.opentelemetry.io/otel/codes"
 )
 
-// PARService handles the pushed authorization request endpoint (RFC 9126).
+// PARService handles the OAuth 2.0 Pushed Authorization Request endpoint
+// (RFC 9126 section 2, https://www.rfc-editor.org/rfc/rfc9126#section-2),
+// including JAR request objects (RFC 9101,
+// https://www.rfc-editor.org/rfc/rfc9101).
+//
+// Invariants:
+//   - Clients, PAR, and Clock must be non-nil before calling Push.
+//   - Issued request_uri values carry 256 bits of cryptographic entropy and are
+//     bound to the authenticated client for single-use consumption at /authorize.
+//
+// Concurrency: PARService is safe for concurrent use by multiple goroutines,
+// provided the injected ClientStore and PARStore are concurrency-safe.
 type PARService struct {
-	Clients    oauth2.ClientStore
-	PAR        oauth2.PARStore
-	Clock      oauth2.Clock
-	Config     oauth2.ServerConfig
+	// Clients resolves and authenticates clients calling the PAR endpoint.
+	Clients oauth2.ClientStore
+	// PAR persists pushed authorization requests until consumed or expired.
+	PAR oauth2.PARStore
+	// Clock supplies the current time for JAR validation and PAR expiration.
+	Clock oauth2.Clock
+	// Config supplies PARTTL (defaults to oauth2.DefaultConfig().PARTTL when <= 0).
+	Config oauth2.ServerConfig
+	// Instrument optionally attaches OpenTelemetry tracing.
 	Instrument *telemetry.Instrumentation
-	// Issuer is used as JAR request-object audience (RFC 9101).
+	// Issuer is the authorization server's canonical issuer identifier used as
+	// the expected aud for RFC 9101 JAR request objects.
 	Issuer string
 }
 
-// PARRequest is a pushed authorization request including client authentication material.
+// PARRequest carries the authorization parameters and client authentication
+// credentials submitted to the PAR endpoint (RFC 9126 section 2.1,
+// https://www.rfc-editor.org/rfc/rfc9126#section-2.1).
 type PARRequest struct {
 	oauth2.AuthorizeRequest
-	ClientSecret      string
+	// ClientSecret is the optional form-body client secret (RFC 6749 section 2.3.1).
+	ClientSecret string
+	// ClientCertificate is the optional TLS client certificate for RFC 8705 mTLS
+	// client authentication.
 	ClientCertificate *x509.Certificate
 }
 
-// Push authenticates the client, validates authorization parameters, and issues a request_uri.
+// Push authenticates the client, optionally expands a JAR request object
+// (RFC 9101), validates authorization parameters, and stores a short-lived
+// single-use request_uri (RFC 9126 section 2.1 / 2.2,
+// https://www.rfc-editor.org/rfc/rfc9126#section-2.1).
 func (s *PARService) Push(ctx context.Context, req PARRequest, basicID, basicSecret string) (*oauth2.PARResponse, error) {
 	tr := s.tracer()
 	ctx, span := tr.Start(ctx, "PARService.Push")
 	defer span.End()
 
+	// RFC 9126 section 2.1 (https://www.rfc-editor.org/rfc/rfc9126#section-2.1):
+	// the PAR endpoint must reject requests that include a request_uri parameter
+	// (paraphrase).
 	if req.RequestURI != "" {
 		err := oauth2.NewError(oauth2.ErrInvalidRequest, "request_uri must not be provided to PAR")
 		recordSpanError(span, err)
@@ -110,6 +138,9 @@ func (s *PARService) Push(ctx context.Context, req PARRequest, basicID, basicSec
 	}, nil
 }
 
+// newRequestURI generates an unguessable RFC 9126 section 2.2 request_uri with
+// 256 bits of entropy from crypto/rand
+// (https://www.rfc-editor.org/rfc/rfc9126#section-2.2).
 func newRequestURI() (string, error) {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
@@ -118,6 +149,11 @@ func newRequestURI() (string, error) {
 	return oauth2.RequestURIPrefix + base64.RawURLEncoding.EncodeToString(b), nil
 }
 
+// validateAuthorizeParams validates pushed authorization parameters against the
+// client's registered redirect URIs, grants, scopes, RFC 8707 resources,
+// RFC 9396 authorization_details, and RFC 7636 PKCE policy before persisting
+// the PAR record (RFC 9126 section 2.1,
+// https://www.rfc-editor.org/rfc/rfc9126#section-2.1).
 func validateAuthorizeParams(client *oauth2.Client, req oauth2.AuthorizeRequest) error {
 	if req.ResponseType != oauth2.ResponseTypeCode {
 		return oauth2.NewError(oauth2.ErrUnsupportedResponseType, "only response_type=code is supported")

@@ -12,22 +12,47 @@ import (
 	"go.opentelemetry.io/otel/codes"
 )
 
-// RegistrationService handles RFC 7591 registration and RFC 7592 management.
+// RegistrationService handles OAuth 2.0 Dynamic Client Registration (RFC 7591,
+// https://www.rfc-editor.org/rfc/rfc7591) and Dynamic Client Registration
+// Management (RFC 7592, https://www.rfc-editor.org/rfc/rfc7592).
+//
+// Invariants:
+//   - Clients and Clock must be non-nil before calling methods on RegistrationService.
+//   - Registration access tokens and client secrets are stored hashed (SHA-256)
+//     and compared in constant time.
+//   - Struct fields are read-only after initialization.
+//
+// Concurrency: RegistrationService is safe for concurrent use by multiple
+// goroutines, provided the injected ClientStore and TokenStore are
+// concurrency-safe.
 type RegistrationService struct {
-	Clients    oauth2.ClientStore
-	Tokens     oauth2.TokenStore // optional; used to revoke grants on DELETE
-	Clock      oauth2.Clock
-	Issuer     string
-	Policy     oauth2.RegistrationPolicy
+	// Clients persists dynamically registered clients and handles updates/deletes.
+	Clients oauth2.ClientStore
+	// Tokens optionally revokes all tokens issued to a client when it is deleted
+	// via RFC 7592 section 2.3.
+	Tokens oauth2.TokenStore
+	// Clock supplies the current time for client_id_issued_at timestamps.
+	Clock oauth2.Clock
+	// Issuer is the canonical issuer URL used to construct registration_client_uri.
+	Issuer string
+	// Policy controls open vs initial-access-token registration (RFC 7591 section 3.1.1).
+	Policy oauth2.RegistrationPolicy
+	// Instrument optionally attaches OpenTelemetry tracing.
 	Instrument *telemetry.Instrumentation
 }
 
-// Register validates client metadata, issues credentials, and persists the client.
+// Register validates client metadata, enforces the initial access token policy
+// (RFC 7591 section 3.1.1, https://www.rfc-editor.org/rfc/rfc7591#section-3.1.1),
+// issues client_id, optional client_secret, and a registration_access_token,
+// and persists the client (RFC 7591 sections 3.1 and 3.2,
+// https://www.rfc-editor.org/rfc/rfc7591#section-3.1).
 func (s *RegistrationService) Register(ctx context.Context, req oauth2.RegistrationRequest, bearerToken string) (*oauth2.RegistrationResponse, error) {
 	tr := s.tracer()
 	ctx, span := tr.Start(ctx, "RegistrationService.Register")
 	defer span.End()
 
+	// RFC 7591 section 3.1.1 (https://www.rfc-editor.org/rfc/rfc7591#section-3.1.1):
+	// enforce initial access token policy when open registration is disabled.
 	if !s.Policy.AllowsBearer(bearerToken) {
 		err := oauth2.NewError(oauth2.ErrInvalidToken, "initial access token required")
 		recordSpanError(span, err)
@@ -65,8 +90,12 @@ func (s *RegistrationService) Register(ctx context.Context, req oauth2.Registrat
 	return resp, nil
 }
 
-// Read returns the current client configuration (RFC 7592 §2.1).
-// Rotates the registration access token so the response can include a usable Bearer credential.
+// Read returns the current configuration for a dynamically registered client
+// (RFC 7592 section 2.1, https://www.rfc-editor.org/rfc/rfc7592#section-2.1).
+//
+// It authenticates the caller with the registration access token and rotates
+// that token on success so the response contains a fresh Bearer credential
+// without re-exposing the stored client_secret.
 func (s *RegistrationService) Read(ctx context.Context, clientID, bearerToken string) (*oauth2.RegistrationResponse, error) {
 	tr := s.tracer()
 	ctx, span := tr.Start(ctx, "RegistrationService.Read")
@@ -95,7 +124,9 @@ func (s *RegistrationService) Read(ctx context.Context, clientID, bearerToken st
 	return resp, nil
 }
 
-// Update replaces client metadata (RFC 7592 §2.2) and rotates credentials.
+// Update replaces the metadata of a dynamically registered client and rotates
+// its registration access token and (for confidential clients) client_secret
+// (RFC 7592 section 2.2, https://www.rfc-editor.org/rfc/rfc7592#section-2.2).
 func (s *RegistrationService) Update(ctx context.Context, clientID string, req oauth2.RegistrationUpdateRequest, bearerToken string) (*oauth2.RegistrationResponse, error) {
 	tr := s.tracer()
 	ctx, span := tr.Start(ctx, "RegistrationService.Update")
@@ -155,7 +186,15 @@ func (s *RegistrationService) Update(ctx context.Context, clientID string, req o
 	return resp, nil
 }
 
-// Delete deprovisions a dynamically registered client (RFC 7592 §2.3).
+// Delete deprovisions a dynamically registered client and revokes all tokens
+// issued to it (RFC 7592 section 2.3 and section 5,
+// https://www.rfc-editor.org/rfc/rfc7592#section-2.3).
+//
+// RFC 7592 section 5:
+//
+//	"If a client is deprovisioned from a server, any outstanding
+//	registration access token for that client MUST be invalidated at the
+//	same time."
 func (s *RegistrationService) Delete(ctx context.Context, clientID, bearerToken string) error {
 	tr := s.tracer()
 	ctx, span := tr.Start(ctx, "RegistrationService.Delete")
@@ -180,6 +219,15 @@ func (s *RegistrationService) Delete(ctx context.Context, clientID, bearerToken 
 	return nil
 }
 
+// authenticateRegistrationAccess validates the Bearer registration access token
+// against the client's stored SHA-256 hash in constant time (RFC 7592 sections
+// 2.1 through 2.3, https://www.rfc-editor.org/rfc/rfc7592#section-2.1).
+//
+// RFC 7592 section 2.1:
+//
+//	"If the client does not exist on this server, the server MUST respond
+//	with HTTP 401 Unauthorized and the registration access token used to
+//	make this request SHOULD be immediately revoked."
 func (s *RegistrationService) authenticateRegistrationAccess(ctx context.Context, clientID, bearerToken string) (*oauth2.Client, error) {
 	if bearerToken == "" {
 		return nil, oauth2.NewError(oauth2.ErrInvalidToken, "registration access token required")
@@ -298,38 +346,38 @@ func buildRegisteredClient(req oauth2.RegistrationRequest, existingID string, is
 	}
 
 	return &oauth2.Client{
-		ID:                     clientID,
-		SecretHash:             secretHash,
-		Type:                   ctype,
-		ApplicationType:        appType,
-		RedirectURIs:                          redirects,
-		PostLogoutRedirectURIs:                postLogout,
-		FrontChannelLogoutURI:                 frontChannelURI,
-		FrontChannelLogoutSessionRequired:     frontChannelSessionRequired,
-		GrantTypes:                            grants,
-		Scopes:                                scope,
-		TokenEndpointAuthMethod:               authMethod,
-		ClientIDIssuedAt:        issuedAt,
-		ClientName:              strings.TrimSpace(req.ClientName),
-		ClientURI:               strings.TrimSpace(req.ClientURI),
-		LogoURI:                 strings.TrimSpace(req.LogoURI),
-		Contacts:                append([]string(nil), req.Contacts...),
-		TosURI:                  strings.TrimSpace(req.TosURI),
-		PolicyURI:               strings.TrimSpace(req.PolicyURI),
-		JWKSURI:                 strings.TrimSpace(req.JWKSURI),
-		SoftwareID:              strings.TrimSpace(req.SoftwareID),
-		SoftwareVersion:         strings.TrimSpace(req.SoftwareVersion),
+		ID:                                clientID,
+		SecretHash:                        secretHash,
+		Type:                              ctype,
+		ApplicationType:                   appType,
+		RedirectURIs:                      redirects,
+		PostLogoutRedirectURIs:            postLogout,
+		FrontChannelLogoutURI:             frontChannelURI,
+		FrontChannelLogoutSessionRequired: frontChannelSessionRequired,
+		GrantTypes:                        grants,
+		Scopes:                            scope,
+		TokenEndpointAuthMethod:           authMethod,
+		ClientIDIssuedAt:                  issuedAt,
+		ClientName:                        strings.TrimSpace(req.ClientName),
+		ClientURI:                         strings.TrimSpace(req.ClientURI),
+		LogoURI:                           strings.TrimSpace(req.LogoURI),
+		Contacts:                          append([]string(nil), req.Contacts...),
+		TosURI:                            strings.TrimSpace(req.TosURI),
+		PolicyURI:                         strings.TrimSpace(req.PolicyURI),
+		JWKSURI:                           strings.TrimSpace(req.JWKSURI),
+		SoftwareID:                        strings.TrimSpace(req.SoftwareID),
+		SoftwareVersion:                   strings.TrimSpace(req.SoftwareVersion),
 	}, secret, nil
 }
 
 func registrationResponseFromClient(client *oauth2.Client, plainSecret, regToken, issuer string) *oauth2.RegistrationResponse {
 	resp := &oauth2.RegistrationResponse{
-		ClientID:                client.ID,
-		ClientSecret:            plainSecret,
-		ClientSecretExpiresAt:   0,
-		RegistrationAccessToken: regToken,
-		RegistrationClientURI:   registrationClientURI(issuer, client.ID),
-		RedirectURIs:            append([]string(nil), client.RedirectURIs...),
+		ClientID:                          client.ID,
+		ClientSecret:                      plainSecret,
+		ClientSecretExpiresAt:             0,
+		RegistrationAccessToken:           regToken,
+		RegistrationClientURI:             registrationClientURI(issuer, client.ID),
+		RedirectURIs:                      append([]string(nil), client.RedirectURIs...),
 		PostLogoutRedirectURIs:            append([]string(nil), client.PostLogoutRedirectURIs...),
 		FrontChannelLogoutURI:             client.FrontChannelLogoutURI,
 		FrontChannelLogoutSessionRequired: client.FrontChannelLogoutSessionRequired,

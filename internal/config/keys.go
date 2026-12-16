@@ -14,12 +14,18 @@ import (
 	"go-auth/internal/jwa"
 )
 
-// KeysFile is the on-disk signing key registry schema.
+// KeysFile is the on-disk JSON schema for authorization server JWS signing
+// keys loaded by [LoadKeySet] (see configs/keys.example.json).
 type KeysFile struct {
 	Keys []KeyEntry `json:"keys"`
 }
 
-// KeyEntry describes one AS signing/verification key loaded from configuration.
+// KeyEntry describes a single asymmetric signing/verification key in a keys or
+// issuers file. Keys map to RFC 7517 JWK (https://www.rfc-editor.org/rfc/rfc7517)
+// and RFC 7518 JWA (https://www.rfc-editor.org/rfc/rfc7518) signing algorithms
+// (RS256/RS384/RS512 for RSA, ES256/ES384/ES512 for ECDSA). Exactly one of
+// PrivateKeyPEM or PrivateKeyFile must be set; Use defaults to "sig" and only
+// signature keys are accepted.
 type KeyEntry struct {
 	Kid            string `json:"kid"`
 	Alg            string `json:"alg"`
@@ -29,8 +35,9 @@ type KeyEntry struct {
 	Active         bool   `json:"active,omitempty"`
 }
 
-// LoadKeySet reads a JSON keys file and PEM private keys into a jwa.KeySet.
-// Paths in private_key_file are resolved relative to the keys file directory.
+// LoadKeySet reads a JSON [KeysFile] from path and loads its PEM-encoded
+// PKCS#8, PKCS#1, or SEC 1 EC private keys into a [*jwa.KeySet]. Relative
+// private_key_file paths are resolved against the directory containing path.
 func LoadKeySet(path string) (*jwa.KeySet, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -47,7 +54,11 @@ func LoadKeySet(path string) (*jwa.KeySet, error) {
 	return BuildKeySet(file.Keys, baseDir, "keys")
 }
 
-// BuildKeySet builds a KeySet from inline key entries. PEM file paths resolve relative to baseDir.
+// BuildKeySet constructs a [*jwa.KeySet] from inline [KeyEntry] records,
+// resolving relative private_key_file paths against baseDir. It rejects
+// duplicate kid values, mismatched key-type/algorithm pairs (preventing
+// RFC 8725 algorithm confusion, https://www.rfc-editor.org/rfc/rfc8725), and
+// multiple active signing keys.
 func BuildKeySet(entries []KeyEntry, baseDir, label string) (*jwa.KeySet, error) {
 	if len(entries) == 0 {
 		return nil, fmt.Errorf("%s: at least one key is required", label)

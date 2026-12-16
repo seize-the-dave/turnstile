@@ -9,6 +9,18 @@ import (
 	"go-auth/internal/oauth2/service"
 )
 
+// handlePAR handles POST /par per RFC 9126 section 2
+// (https://www.rfc-editor.org/rfc/rfc9126#section-2), authenticating the client
+// and storing authorization request parameters behind a short-lived, single-use
+// request_uri.
+//
+// RFC 9126 section 2.2 (https://www.rfc-editor.org/rfc/rfc9126#section-2.2):
+//
+//	"The "request_uri" value MUST be bound to the client that posted the
+//	authorization request."
+//
+// Successful responses return HTTP 201 Created with Cache-Control: no-store and
+// Pragma: no-cache per RFC 9126 section 2.2 and RFC 6749 section 5.1.
 func (s *Server) handlePAR(w http.ResponseWriter, r *http.Request) {
 	inst, ok := IssuerInstanceFromContext(r.Context())
 	if !ok {

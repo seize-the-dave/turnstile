@@ -1,3 +1,19 @@
+// Package jwt implements JSON Web Token (JWT) Compact Serialization parsing,
+// encoding, signing, and registered-claim validation (RFC 7519), proof-of-possession
+// key confirmation ("cnf", RFC 7800), and JWT Best Current Practices (RFC 8725).
+//
+// Standards implemented:
+//   - RFC 7519: JSON Web Token (JWT) (https://www.rfc-editor.org/rfc/rfc7519)
+//   - RFC 7800: Proof-of-Possession Key Semantics for JWTs (https://www.rfc-editor.org/rfc/rfc7800)
+//   - RFC 8725: JSON Web Token Best Current Practices (https://www.rfc-editor.org/rfc/rfc8725)
+//   - RFC 9068: JSON Web Token (JWT) Profile for OAuth 2.0 Access Tokens (https://www.rfc-editor.org/rfc/rfc9068)
+//   - RFC 9701: JWT Response for OAuth Token Introspection (https://www.rfc-editor.org/rfc/rfc9701)
+//
+// # Security notes
+//
+// [Parse] decodes a compact JWT without verifying its signature. Callers MUST
+// use [ParseAndVerify] or [Verifier.Verify] to validate the JWS signature before
+// trusting any header parameter or claim (RFC 8725 section 3.3).
 package jwt
 
 import (
@@ -6,8 +22,11 @@ import (
 	"strings"
 )
 
-// Token is a parsed JWT in compact serialization (RFC 7519 section 3 / 7.2).
-// Signature bytes are retained for later JWS verification; this package does not verify them.
+// Token is a parsed JWT in JWS Compact Serialization (RFC 7519 sections 3 and
+// 7.2, https://www.rfc-editor.org/rfc/rfc7519#section-3).
+//
+// RawHeader, RawPayload, and RawSignature preserve the original base64url
+// segments so [Token.SigningInput] reproduces the exact JWS Signing Input.
 type Token struct {
 	Header    Header
 	Claims    Claims
@@ -18,8 +37,13 @@ type Token struct {
 	RawSignature string
 }
 
-// Encode builds a compact JWT from header, claims, and an optional signature.
-// For unsecured JWTs use AlgorithmNone and a nil/empty signature (RFC 7519 section 6).
+// Encode serializes header, claims, and an optional raw signature into a
+// compact JWT string (RFC 7519 section 7.1,
+// https://www.rfc-editor.org/rfc/rfc7519#section-7.1).
+//
+// For signed JWTs prefer [Sign]. For unsecured JWTs pass [AlgorithmNone] and a
+// nil/empty signature (RFC 7519 section 6). Returns [ErrInvalidToken] if
+// header.Algorithm is empty. Safe for concurrent use.
 func Encode(header Header, claims Claims, signature []byte) (string, error) {
 	if header.Algorithm == "" {
 		return "", fmt.Errorf("%w: missing alg", ErrInvalidToken)
@@ -40,12 +64,30 @@ func Encode(header Header, claims Claims, signature []byte) (string, error) {
 	return strings.Join(parts, "."), nil
 }
 
-// EncodeUnsecured builds an unsecured JWT with alg=none (RFC 7519 Appendix A.5).
+// EncodeUnsecured builds an Unsecured JWT with "alg":"none", "typ":"JWT", and
+// an empty signature segment (RFC 7519 section 6 and Appendix A.5,
+// https://www.rfc-editor.org/rfc/rfc7519#section-6).
+//
+// Unsecured JWTs provide no cryptographic integrity protection and are rejected
+// by default by [Verifier.Verify] (RFC 8725 section 3.2). Safe for concurrent use.
 func EncodeUnsecured(claims Claims) (string, error) {
 	return Encode(Header{Algorithm: AlgorithmNone, Type: HeaderTypeJWT}, claims, nil)
 }
 
-// Parse decodes a compact JWT without validating claims or verifying the signature.
+// Parse decodes a compact JWT into a [Token] without verifying its JWS
+// signature or validating its claims (RFC 7519 section 7.2,
+// https://www.rfc-editor.org/rfc/rfc7519#section-7.2).
+//
+// Security: callers MUST NOT trust any decoded claims until cryptographic
+// verification succeeds via [ParseAndVerify] or [Verifier.Verify]
+// (RFC 8725 section 3.3, https://www.rfc-editor.org/rfc/rfc8725#section-3.3):
+//
+//	"All cryptographic operations used in the JWT MUST be validated and the
+//	entire JWT MUST be rejected if any of them fail to validate."
+//
+// Returns [ErrMalformedToken] for structural or JSON decoding errors, or
+// [ErrInvalidToken] if "alg" is missing or "alg":"none" carries a non-empty
+// signature. Safe for concurrent use.
 func Parse(tokenString string) (*Token, error) {
 	if tokenString == "" {
 		return nil, fmt.Errorf("%w: empty string", ErrMalformedToken)
@@ -79,6 +121,8 @@ func Parse(tokenString string) (*Token, error) {
 		return nil, fmt.Errorf("%w: claims json: %v", ErrMalformedToken, err)
 	}
 
+	// RFC 7518 section 3.6 / RFC 7519 section 6: an unsecured JWT MUST have an
+	// empty signature segment.
 	if header.Algorithm == AlgorithmNone && len(sig) != 0 {
 		return nil, fmt.Errorf("%w: alg none must have empty signature", ErrInvalidToken)
 	}
@@ -93,7 +137,9 @@ func Parse(tokenString string) (*Token, error) {
 	}, nil
 }
 
-// SigningInput returns the JWS Signing Input (header.payload) for RFC 7515 verification.
+// SigningInput returns the JWS Signing Input (RawHeader + "." + RawPayload)
+// for RFC 7515 section 5.2 verification (https://www.rfc-editor.org/rfc/rfc7515#section-5.2).
+// Returns "" if t is nil.
 func (t *Token) SigningInput() string {
 	if t == nil {
 		return ""

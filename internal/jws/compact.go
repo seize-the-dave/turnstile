@@ -1,3 +1,15 @@
+// Package jws implements JSON Web Signature (JWS) Compact Serialization
+// parsing, signing, and verification (RFC 7515) with HMAC-SHA2 algorithms
+// (RFC 7518) and JWT Best Current Practices algorithm enforcement (RFC 8725).
+//
+// Standards implemented:
+//   - RFC 7515: JSON Web Signature (JWS) (https://www.rfc-editor.org/rfc/rfc7515)
+//   - RFC 7518: JSON Web Algorithms (JWA) (https://www.rfc-editor.org/rfc/rfc7518)
+//   - RFC 8725: JSON Web Token Best Current Practices (https://www.rfc-editor.org/rfc/rfc8725)
+//
+// Asymmetric algorithms (RS256/384/512, ES256/384/512) and rotating key sets
+// live in package jwa. Unsecured JWSs ("alg":"none") are rejected by default
+// during [Verify] unless [VerifyOptions.AllowNone] is explicitly enabled.
 package jws
 
 import (
@@ -7,7 +19,12 @@ import (
 	"strings"
 )
 
-// Compact is a parsed JWS in compact serialization (RFC 7515 section 3.1 / 7.2).
+// Compact is a parsed JWS in Compact Serialization (RFC 7515 sections 3.1 and
+// 7.1, https://www.rfc-editor.org/rfc/rfc7515#section-3.1).
+//
+// RawHeader, RawPayload, and RawSignature preserve the original base64url
+// segments so [Compact.SigningInput] reproduces the exact octets signed by the
+// producer without re-encoding JSON.
 type Compact struct {
 	Header    Header
 	Payload   []byte
@@ -18,7 +35,11 @@ type Compact struct {
 	RawSignature string
 }
 
-// SigningInput returns ASCII(BASE64URL(header) || '.' || BASE64URL(payload)).
+// SigningInput returns the JWS Signing Input
+// ASCII(BASE64URL(UTF8(JWS Protected Header)) || '.' || BASE64URL(JWS Payload))
+// (RFC 7515 section 5.1, https://www.rfc-editor.org/rfc/rfc7515#section-5.1).
+//
+// Returns nil if c is nil.
 func (c *Compact) SigningInput() []byte {
 	if c == nil {
 		return nil
@@ -26,7 +47,12 @@ func (c *Compact) SigningInput() []byte {
 	return []byte(c.RawHeader + "." + c.RawPayload)
 }
 
-// LooksLikeCompact reports whether s has three dot-separated segments (JWT/JWS shape).
+// LooksLikeCompact reports whether s has three dot-separated segments, the
+// structural shape of a JWS Compact Serialization token (RFC 7515 section 3.1;
+// RFC 7516 section 9, https://www.rfc-editor.org/rfc/rfc7516#section-9).
+//
+// This is a fast structural check only; it does not validate base64url encoding,
+// header JSON, or signatures.
 func LooksLikeCompact(s string) bool {
 	if s == "" {
 		return false
@@ -35,7 +61,14 @@ func LooksLikeCompact(s string) bool {
 	return len(parts) == 3
 }
 
-// ParseCompact decodes a compact JWS without verifying the signature.
+// ParseCompact decodes a JWS Compact Serialization token without verifying its
+// signature (RFC 7515 section 7.1, https://www.rfc-editor.org/rfc/rfc7515#section-7.1).
+//
+// Callers MUST NOT trust Header or Payload until [Verify] succeeds (RFC 8725
+// section 3.3, https://www.rfc-editor.org/rfc/rfc8725#section-3.3). Returns
+// [ErrMalformed] if the token does not have three valid base64url segments, or
+// [ErrInvalidHeader] if the protected header JSON is invalid, missing "alg",
+// or specifies "alg":"none" with a non-empty signature.
 func ParseCompact(token string) (*Compact, error) {
 	if token == "" {
 		return nil, fmt.Errorf("%w: empty string", ErrMalformed)
@@ -60,6 +93,11 @@ func ParseCompact(token string) (*Compact, error) {
 	if err := json.Unmarshal(headerJSON, &header); err != nil {
 		return nil, err
 	}
+	// RFC 7518 section 3.6 (https://www.rfc-editor.org/rfc/rfc7518#section-3.6):
+	// "An Unsecured JWS uses the \"alg\" value \"none\" and is formatted
+	// identically to other JWSs, but MUST use the empty octet sequence as its
+	// JWS Signature value. Recipients MUST verify that the JWS Signature value
+	// is the empty octet sequence."
 	if header.Algorithm == AlgorithmNone && len(sig) != 0 {
 		return nil, fmt.Errorf("%w: alg none must have empty signature", ErrInvalidHeader)
 	}

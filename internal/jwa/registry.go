@@ -2,8 +2,13 @@ package jwa
 
 import "go-auth/internal/jws"
 
-// DefaultRegistry returns HMAC plus asymmetric JWA algorithms.
-// Prefer [AsymmetricRegistry] for authorization-server token signing.
+// DefaultRegistry returns a fresh [jws.Registry] containing HMAC (HS256/384/512)
+// and asymmetric (RS256/384/512, ES256/384/512) algorithms defined in RFC 7518
+// section 3 (https://www.rfc-editor.org/rfc/rfc7518#section-3).
+//
+// Prefer [AsymmetricRegistry] for authorization-server token signing and
+// multi-party verification so symmetric secrets are never shared with verifiers
+// (RFC 8725 section 3.2, https://www.rfc-editor.org/rfc/rfc8725#section-3.2).
 func DefaultRegistry() jws.Registry {
 	r := jws.DefaultRegistry()
 	for name, alg := range AsymmetricRegistry() {
@@ -12,8 +17,12 @@ func DefaultRegistry() jws.Registry {
 	return r
 }
 
-// AsymmetricRegistry returns RS* and ES* algorithms recommended for multi-party
-// JWT validation (RFC 7518). HMAC algorithms are omitted on purpose.
+// AsymmetricRegistry returns a fresh [jws.Registry] containing only RS* and ES*
+// algorithms (RFC 7518 sections 3.3–3.4, https://www.rfc-editor.org/rfc/rfc7518#section-3.3).
+//
+// HMAC algorithms are omitted deliberately to prevent symmetric/asymmetric key
+// confusion attacks in multi-party JWT validation (RFC 8725 section 3.1,
+// https://www.rfc-editor.org/rfc/rfc8725#section-3.1).
 func AsymmetricRegistry() jws.Registry {
 	return jws.Registry{
 		RS256.Name(): RS256,
@@ -25,7 +34,8 @@ func AsymmetricRegistry() jws.Registry {
 	}
 }
 
-// Algorithm returns the registered algorithm for name from DefaultRegistry.
+// Algorithm returns the registered [jws.Algorithm] for name from [DefaultRegistry],
+// or (nil, false) if name is not a supported JWA algorithm (RFC 7518 section 3.1).
 func Algorithm(name string) (jws.Algorithm, bool) {
 	return DefaultRegistry().Lookup(name)
 }

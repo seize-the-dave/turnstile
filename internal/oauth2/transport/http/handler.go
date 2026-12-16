@@ -1,4 +1,53 @@
-// Package http provides RFC 6749 authorization and token HTTP endpoints.
+// Package http implements the HTTP transport layer for the OAuth 2.0 and
+// OpenID Connect authorization server, routing requests by allowlisted Host
+// header to per-issuer service instances.
+//
+// Standards implemented across this package:
+//   - RFC 6749: The OAuth 2.0 Authorization Framework
+//     (https://www.rfc-editor.org/rfc/rfc6749) — /authorize, /token
+//   - RFC 6750: OAuth 2.0 Bearer Token Usage
+//     (https://www.rfc-editor.org/rfc/rfc6750) — /userinfo, /register/{client_id}
+//   - RFC 7009: OAuth 2.0 Token Revocation
+//     (https://www.rfc-editor.org/rfc/rfc7009) — /revoke
+//   - RFC 7517: JSON Web Key (JWK)
+//     (https://www.rfc-editor.org/rfc/rfc7517) — /.well-known/jwks.json
+//   - RFC 7591: OAuth 2.0 Dynamic Client Registration Protocol
+//     (https://www.rfc-editor.org/rfc/rfc7591) — POST /register
+//   - RFC 7592: OAuth 2.0 Dynamic Client Registration Management Protocol
+//     (https://www.rfc-editor.org/rfc/rfc7592) — GET/PUT/DELETE /register/{client_id}
+//   - RFC 7662: OAuth 2.0 Token Introspection
+//     (https://www.rfc-editor.org/rfc/rfc7662) — /introspect
+//   - RFC 8414: OAuth 2.0 Authorization Server Metadata
+//     (https://www.rfc-editor.org/rfc/rfc8414) — /.well-known/oauth-authorization-server
+//   - RFC 8628: OAuth 2.0 Device Authorization Grant
+//     (https://www.rfc-editor.org/rfc/rfc8628) — /device_authorization, /device
+//   - RFC 8705: OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens
+//     (https://www.rfc-editor.org/rfc/rfc8705)
+//   - RFC 8707: Resource Indicators for OAuth 2.0
+//     (https://www.rfc-editor.org/rfc/rfc8707)
+//   - RFC 9101: JWT-Secured Authorization Request (JAR)
+//     (https://www.rfc-editor.org/rfc/rfc9101)
+//   - RFC 9126: OAuth 2.0 Pushed Authorization Requests (PAR)
+//     (https://www.rfc-editor.org/rfc/rfc9126) — /par
+//   - RFC 9207: OAuth 2.0 Authorization Server Issuer Identification
+//     (https://www.rfc-editor.org/rfc/rfc9207) — iss on authorize redirects
+//   - RFC 9396: OAuth 2.0 Rich Authorization Requests (RAR)
+//     (https://www.rfc-editor.org/rfc/rfc9396)
+//   - RFC 9449: OAuth 2.0 Demonstrating Proof of Possession (DPoP)
+//     (https://www.rfc-editor.org/rfc/rfc9449)
+//   - RFC 9470: OAuth 2.0 Step Up Authentication Challenge Protocol
+//     (https://www.rfc-editor.org/rfc/rfc9470)
+//   - RFC 9701: JWT Response for OAuth Token Introspection
+//     (https://www.rfc-editor.org/rfc/rfc9701)
+//   - RFC 9728: OAuth 2.0 Protected Resource Metadata
+//     (https://www.rfc-editor.org/rfc/rfc9728) — /.well-known/oauth-protected-resource
+//   - OpenID Connect Core 1.0 (https://openid.net/specs/openid-connect-core-1_0.html)
+//   - OpenID Connect Discovery 1.0 (https://openid.net/specs/openid-connect-discovery-1_0.html)
+//   - OpenID Connect RP-Initiated Logout 1.0 (https://openid.net/specs/openid-connect-rpinitiated-1_0.html)
+//   - OpenID Connect Front-Channel Logout 1.0 (https://openid.net/specs/openid-connect-frontchannel-1_0.html)
+//   - OpenID Connect CIBA Core 1.0 (https://openid.net/specs/openid-client-initiated-backchannel-authentication-core-1_0.html)
+//
+// See ARCHITECTURE.md for the full endpoint-to-RFC mapping and threat model.
 package http
 
 import (
@@ -20,15 +69,26 @@ import (
 
 const maxBodyBytes = 1 << 20
 
-// Server wires OAuth HTTP handlers.
+// Server wires all OAuth 2.0 and OpenID Connect HTTP endpoints onto a single
+// net/http handler backed by a multi-issuer [issuer.Registry].
+//
+// Each OAuth/OIDC request is routed by its HTTP Host header to an allowlisted
+// issuer instance; health and readiness probes bypass issuer routing (see
+// ARCHITECTURE.md "Multi-issuer (hostname routing)"). Server is safe for
+// concurrent use once Handler is serving traffic.
 type Server struct {
-	Registry *issuer.Registry
-	Logger   *slog.Logger
-	Inst     *telemetry.Instrumentation
+	Registry   *issuer.Registry
+	Logger     *slog.Logger
+	Inst       *telemetry.Instrumentation
 	Middleware []func(http.Handler) http.Handler
 }
 
-// Handler returns the root HTTP handler.
+// Handler builds and returns the root [http.Handler] with all OAuth 2.0 / OIDC
+// routes, per-request body limits, issuer allowlist middleware, user-supplied
+// Middleware, and OpenTelemetry HTTP instrumentation (otelhttp).
+//
+// Health endpoints (/health, /ready) intentionally bypass Host allowlist
+// routing so orchestrator liveness/readiness probes succeed on pod IPs.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", handleHealth)
@@ -66,6 +126,10 @@ func (s *Server) Handler() http.Handler {
 	return otelhttp.NewHandler(h, "oauth2")
 }
 
+// withIssuer enforces hostname-based multi-issuer routing by resolving r.Host
+// against the configured allowlist (ARCHITECTURE.md "Multi-issuer (hostname
+// routing)"). Requests for unknown or spoofed Host values receive 404 Not Found
+// so attackers cannot poison discovery URLs or cross-tenant issuer resolution.
 func (s *Server) withIssuer(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		inst, ok := s.Registry.ByHost(r.Host)
@@ -225,6 +289,13 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// RFC 6749 section 5.1 (https://www.rfc-editor.org/rfc/rfc6749#section-5.1):
+	//
+	//	"The authorization server MUST include the HTTP "Cache-Control"
+	//	response header field [RFC2616] with a value of "no-store" in any
+	//	response containing tokens, credentials, or other sensitive
+	//	information, as well as the "Pragma" response header field [RFC2616]
+	//	with a value of "no-cache"."
 	w.Header().Set("Content-Type", "application/json;charset=UTF-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Pragma", "no-cache")
@@ -292,8 +363,21 @@ func (s *Server) handleIntrospect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Prevent caching of sensitive token metadata per RFC 6749 section 5.1
+	// (https://www.rfc-editor.org/rfc/rfc6749#section-5.1) and RFC 7662.
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Pragma", "no-cache")
+	// RFC 9701 section 4 (https://www.rfc-editor.org/rfc/rfc9701#section-4):
+	//
+	//	"An RS requests a JWT introspection response by sending an
+	//	introspection request with an Accept HTTP header field set to
+	//	"application/token-introspection+jwt"."
+	//
+	// RFC 9701 section 5 (https://www.rfc-editor.org/rfc/rfc9701#section-5):
+	//
+	//	"The introspection endpoint responds with a JWT, setting the Content-
+	//	Type HTTP header field to "application/token-introspection+jwt" and
+	//	the JWT typ ("type") header parameter to "token-introspection+jwt"."
 	if wantsJWTIntrospectionResponse(r.Header.Get("Accept")) {
 		clientID := basicID
 		if clientID == "" {
@@ -329,10 +413,14 @@ func parseFormRequest(r *http.Request) (url.Values, error) {
 		return nil, fmt.Errorf("invalid form: %w", err)
 	}
 	for key, vals := range r.Form {
-		// RFC 8707 allows multiple resource parameters.
+		// RFC 8707 section 2 (https://www.rfc-editor.org/rfc/rfc8707#section-2)
+		// allows multiple resource parameters in a single request (paraphrase).
 		if key == "resource" {
 			continue
 		}
+		// RFC 6749 sections 3.1 and 3.2 (https://www.rfc-editor.org/rfc/rfc6749#section-3.1):
+		//
+		//	"Request and response parameters MUST NOT be included more than once."
 		if len(vals) > 1 {
 			return nil, fmt.Errorf("duplicate parameter: %s", key)
 		}
@@ -362,6 +450,16 @@ func (s *Server) writeAuthorizeError(w http.ResponseWriter, r *http.Request, req
 	http.Error(w, oe.Error(), oe.HTTPStatus())
 }
 
+// authorizeMayRedirect reports whether an authorization error may be returned
+// via HTTP 302 redirect to req.RedirectURI rather than displayed directly.
+//
+// RFC 6749 section 4.1.2.1 (https://www.rfc-editor.org/rfc/rfc6749#section-4.1.2.1):
+//
+//	"If the request fails due to a missing, invalid, or mismatching
+//	redirection URI, or if the client identifier is missing or invalid,
+//	the authorization server SHOULD inform the resource owner of the
+//	error and MUST NOT automatically redirect the user-agent to the
+//	invalid redirection URI."
 func authorizeMayRedirect(ctx context.Context, clients oauth2.ClientStore, req *oauth2.AuthorizeRequest, oe *oauth2.Error) bool {
 	if req.RedirectURI == "" || req.ClientID == "" {
 		return false
@@ -379,8 +477,15 @@ func authorizeMayRedirect(ctx context.Context, clients oauth2.ClientStore, req *
 	}
 }
 
-// buildAuthorizeRedirect builds the client redirect Location per RFC 6749,
-// including the iss parameter from RFC 9207 when issuer is non-empty.
+// buildAuthorizeRedirect builds the client redirect Location per RFC 6749
+// section 4.1.2 (https://www.rfc-editor.org/rfc/rfc6749#section-4.1.2) and
+// includes the iss parameter per RFC 9207 section 2
+// (https://www.rfc-editor.org/rfc/rfc9207#section-2) when issuer is non-empty
+// to mitigate mix-up attacks:
+//
+//	"In authorization responses to the client, including error responses,
+//	an authorization server supporting this specification MUST indicate
+//	its identity by including the iss parameter in the response."
 func buildAuthorizeRedirect(base, code, state, errCode, errDesc, issuer string) (string, error) {
 	u, err := url.Parse(base)
 	if err != nil {
@@ -411,7 +516,13 @@ func tokenEndpointHTU(issuer string) string {
 	return base + "/token"
 }
 
-// LogHTTPSWarning logs if the server is not TLS-terminated.
+// LogHTTPSWarning emits a structured warning when the authorization server is
+// running without TLS termination.
+//
+// RFC 6749 section 3.1 (https://www.rfc-editor.org/rfc/rfc6749#section-3.1)
+// and section 3.2 (https://www.rfc-editor.org/rfc/rfc6749#section-3.2) require
+// TLS for authorization and token endpoints in production (see ARCHITECTURE.md
+// "Deployment guidance").
 func LogHTTPSWarning(ctx context.Context, logger *slog.Logger, tls bool) {
 	if !tls && logger != nil {
 		logger.WarnContext(ctx, "server running without TLS; use TLS in production")

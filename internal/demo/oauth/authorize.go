@@ -1,3 +1,30 @@
+// Package oauth provides the authorization server HTTP client, OIDC/RFC 8414
+// discovery loader, PKCE helpers, and authorize/logout URL builders used by
+// the Turnstile demo playground.
+//
+// Standards implemented:
+//   - RFC 6749: OAuth 2.0 Authorization Framework
+//     (https://www.rfc-editor.org/rfc/rfc6749)
+//   - RFC 7009: Token Revocation (https://www.rfc-editor.org/rfc/rfc7009)
+//   - RFC 7517: JSON Web Key (JWK) (https://www.rfc-editor.org/rfc/rfc7517)
+//   - RFC 7591: Dynamic Client Registration
+//     (https://www.rfc-editor.org/rfc/rfc7591)
+//   - RFC 7636: PKCE (https://www.rfc-editor.org/rfc/rfc7636)
+//   - RFC 7662 / RFC 9701: Token Introspection & JWT Introspection Response
+//     (https://www.rfc-editor.org/rfc/rfc7662, https://www.rfc-editor.org/rfc/rfc9701)
+//   - RFC 8414: Authorization Server Metadata
+//     (https://www.rfc-editor.org/rfc/rfc8414)
+//   - RFC 8628: Device Authorization Grant
+//     (https://www.rfc-editor.org/rfc/rfc8628)
+//   - RFC 8693: Token Exchange (https://www.rfc-editor.org/rfc/rfc8693)
+//   - RFC 8707: Resource Indicators (https://www.rfc-editor.org/rfc/rfc8707)
+//   - RFC 9126: Pushed Authorization Requests (PAR)
+//     (https://www.rfc-editor.org/rfc/rfc9126)
+//   - RFC 9470: Step-Up Authentication Challenge Protocol
+//     (https://www.rfc-editor.org/rfc/rfc9470)
+//   - OpenID Connect Core 1.0, Discovery 1.0, RP-Initiated Logout 1.0, CIBA Core 1.0
+//
+// See AGENTS.md for playground client scope.
 package oauth
 
 import (
@@ -5,7 +32,11 @@ import (
 	"strings"
 )
 
-// AuthorizeParams builds query parameters for the authorization endpoint.
+// AuthorizeParams holds query or form parameters for an OAuth 2.0 / OIDC
+// authorization request (RFC 6749 section 4.1.1,
+// https://www.rfc-editor.org/rfc/rfc6749#section-4.1.1), including PKCE
+// (RFC 7636), resource indicators (RFC 8707), step-up parameters (RFC 9470),
+// and PAR request_uri (RFC 9126).
 type AuthorizeParams struct {
 	ClientID            string
 	RedirectURI         string
@@ -20,7 +51,11 @@ type AuthorizeParams struct {
 	RequestURI          string // PAR
 }
 
-// BuildAuthorizeURL returns the full authorize URL.
+// BuildAuthorizeURL constructs the authorization endpoint redirect URL for
+// response_type=code per RFC 6749 section 4.1.1
+// (https://www.rfc-editor.org/rfc/rfc6749#section-4.1.1). When p.RequestURI is
+// set, only client_id, response_type, and request_uri are placed in the query
+// per RFC 9126 section 4 (https://www.rfc-editor.org/rfc/rfc9126#section-4).
 func BuildAuthorizeURL(authorizationEndpoint string, p AuthorizeParams) (string, error) {
 	u, err := url.Parse(authorizationEndpoint)
 	if err != nil {
@@ -64,7 +99,9 @@ func BuildAuthorizeURL(authorizationEndpoint string, p AuthorizeParams) (string,
 	return u.String(), nil
 }
 
-// BuildPARForm returns form values for PAR that mirror authorize params.
+// BuildPARForm encodes p as application/x-www-form-urlencoded parameters for
+// POST /par per RFC 9126 section 2.1
+// (https://www.rfc-editor.org/rfc/rfc9126#section-2.1).
 func BuildPARForm(p AuthorizeParams) url.Values {
 	v := url.Values{
 		"response_type": {"code"},
@@ -100,7 +137,11 @@ func BuildPARForm(p AuthorizeParams) url.Values {
 	return v
 }
 
-// LogoutURL builds an RP-initiated logout URL when end_session_endpoint is known.
+// LogoutURL builds an OpenID Connect RP-Initiated Logout 1.0 URL
+// (https://openid.net/specs/openid-connect-rpinitiated-1_0.html#RPLogout)
+// targeting endSessionEndpoint with optional id_token_hint,
+// post_logout_redirect_uri, and state parameters. Returns "" if
+// endSessionEndpoint is empty or invalid.
 func LogoutURL(endSessionEndpoint, idTokenHint, postLogoutRedirect, state string) string {
 	if endSessionEndpoint == "" {
 		return ""
@@ -123,7 +164,9 @@ func LogoutURL(endSessionEndpoint, idTokenHint, postLogoutRedirect, state string
 	return u.String()
 }
 
-// AudienceContains reports whether aud list includes want (exact).
+// AudienceContains reports whether aud contains an exact match for want per
+// RFC 7519 section 4.1.3 (https://www.rfc-editor.org/rfc/rfc7519#section-4.1.3)
+// and RFC 8707 resource audience validation.
 func AudienceContains(aud []string, want string) bool {
 	want = strings.TrimSpace(want)
 	for _, a := range aud {

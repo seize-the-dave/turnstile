@@ -11,8 +11,14 @@ import (
 	"go-auth/internal/jws"
 )
 
-// ExpandRequestObject verifies a JAR request JWT (RFC 9101) and returns authorization parameters.
-// issuer is the authorization server issuer used as JWT audience when non-empty.
+// ExpandRequestObject cryptographically verifies a JAR (JWT-Secured
+// Authorization Request) request object JWT against client.JWKS and extracts
+// its authorization parameters (RFC 9101 section 6.2 and section 6.3,
+// https://www.rfc-editor.org/rfc/rfc9101#section-6.2).
+//
+// issuer is the authorization server issuer identifier verified against the
+// request object's "aud" claim when non-empty. Asymmetric algorithms only
+// (RS*/ES*) are permitted; alg="none" is always rejected (RFC 8725).
 func ExpandRequestObject(requestJWT string, client *Client, issuer string, now time.Time) (AuthorizeRequest, error) {
 	if requestJWT == "" {
 		return AuthorizeRequest{}, NewError(ErrInvalidRequest, "request is required")
@@ -24,6 +30,9 @@ func ExpandRequestObject(requestJWT string, client *Client, issuer string, now t
 		return AuthorizeRequest{}, NewError(ErrInvalidRequest, "client has no JWKS for request object verification")
 	}
 
+	// RFC 9101 section 6.2 (https://www.rfc-editor.org/rfc/rfc9101#section-6.2)
+	// and RFC 8725: verify the request object signature with an explicit
+	// asymmetric algorithm allowlist and the client's registered public JWKS.
 	allowed := client.RequestObjectSigningAlgs
 	if len(allowed) == 0 {
 		allowed = []string{"RS256", "ES256", "RS384", "ES384", "RS512", "ES512"}
@@ -128,8 +137,23 @@ func ExpandRequestObject(requestJWT string, client *Client, issuer string, now t
 	return out, nil
 }
 
-// MergeJARRequest merges JAR-derived parameters into an authorize request.
-// Per RFC 9101, only client_id may accompany the request JWT; other parameters are rejected.
+// MergeJARRequest validates outer HTTP query/form parameters against those
+// extracted from a verified JAR request object JWT
+// (RFC 9101 section 5 and section 6.3, https://www.rfc-editor.org/rfc/rfc9101#section-6.3).
+//
+// RFC 9101 section 5 (https://www.rfc-editor.org/rfc/rfc9101#section-5):
+//
+//	"If this parameter is present in the authorization request, \"request_uri\"
+//	MUST NOT be present."
+//
+// RFC 9101 section 6.3:
+//
+//	"The authorization server MUST only use the parameters in the Request
+//	Object, even if the same parameter is provided in the query parameter."
+//
+// This AS enforces the stricter rule of rejecting requests that mix unsigned
+// outer authorization parameters with a signed request object to prevent
+// parameter confusion.
 func MergeJARRequest(outer, fromJWT AuthorizeRequest) (AuthorizeRequest, error) {
 	if outer.RequestURI != "" {
 		return AuthorizeRequest{}, NewError(ErrInvalidRequest, "request and request_uri must not both be present")

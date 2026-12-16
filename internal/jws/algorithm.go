@@ -1,20 +1,31 @@
 package jws
 
-// Algorithm is a JWS signing algorithm (names from RFC 7518).
-// HS* live here for compact JWS tests; RSA/ECDSA and key-set helpers are in package jwa.
+// Algorithm is a JWS digital signature or MAC algorithm identified by an
+// RFC 7518 "alg" value (RFC 7515 section 4.1.1; RFC 7518 section 3.1,
+// https://www.rfc-editor.org/rfc/rfc7518#section-3.1).
+//
+// Implementations must be safe for concurrent use. HMAC-SHA2 algorithms live in
+// this package; asymmetric RSA/ECDSA algorithms and key sets live in package jwa.
 type Algorithm interface {
-	// Name returns the JOSE "alg" Identifier (e.g. "HS256").
+	// Name returns the case-sensitive JOSE "alg" identifier (e.g. "HS256").
 	Name() string
-	// Sign produces a signature over signingInput using key.
+	// Sign computes the raw JWS Signature bytes over signingInput using key.
 	Sign(key any, signingInput []byte) ([]byte, error)
-	// Verify checks signature over signingInput using key.
+	// Verify checks signature over signingInput using key, returning
+	// [ErrInvalidSignature] on mismatch or [ErrInvalidKey] on key errors.
 	Verify(key any, signingInput, signature []byte) error
 }
 
-// Registry maps algorithm names to implementations.
+// Registry maps case-sensitive JOSE "alg" names to [Algorithm] implementations
+// (RFC 7515 section 4.1.1; RFC 8725 section 3.1,
+// https://www.rfc-editor.org/rfc/rfc8725#section-3.1).
+//
+// A Registry is safe for concurrent reads once populated; callers must not
+// mutate a Registry concurrently with [Verify].
 type Registry map[string]Algorithm
 
-// Lookup returns the algorithm for name, or false if unknown.
+// Lookup returns the [Algorithm] registered under name, or (nil, false) if r is
+// nil or name is not registered.
 func (r Registry) Lookup(name string) (Algorithm, bool) {
 	if r == nil {
 		return nil, false
@@ -23,7 +34,11 @@ func (r Registry) Lookup(name string) (Algorithm, bool) {
 	return alg, ok
 }
 
-// DefaultRegistry returns algorithms shipped with this package.
+// DefaultRegistry returns a fresh [Registry] containing the HMAC-SHA2
+// algorithms (HS256, HS384, HS512) shipped with this package
+// (RFC 7518 section 3.2, https://www.rfc-editor.org/rfc/rfc7518#section-3.2).
+//
+// "none" is intentionally excluded from DefaultRegistry.
 func DefaultRegistry() Registry {
 	return Registry{
 		HS256.Name(): HS256,

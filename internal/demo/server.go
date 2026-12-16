@@ -22,20 +22,28 @@ import (
 
 const sessionCookie = "demo_sid"
 
-// Server is the combined OAuth playground and resource server.
+// Server is the combined OAuth 2.0 / OIDC playground client and protected
+// resource server (see AGENTS.md). It proxies OAuth/OIDC flows to the
+// authorization server, persists browser session state in an HttpOnly cookie
+// backed by [session.Store], and validates JWT access tokens against the AS
+// JWKS on /api/me and /api/step-up.
 type Server struct {
 	Config   Config
 	Sessions *session.Store
 	Logger   *slog.Logger
 
-	meta   *oauth.Metadata
-	as     *oauth.Client
-	trace  *oauth.TracedRoundTripper
-	jwks   *demoapi.JWKSProvider
+	meta     *oauth.Metadata
+	as       *oauth.Client
+	trace    *oauth.TracedRoundTripper
+	jwks     *demoapi.JWKSProvider
 	verifier *oauth2.KeySetJWTVerifier
 }
 
-// NewServer wires dependencies and loads discovery.
+// NewServer fetches OpenID Connect Discovery metadata
+// (https://openid.net/specs/openid-connect-discovery-1_0.html) and public JWKS
+// (RFC 7517, https://www.rfc-editor.org/rfc/rfc7517) from cfg.Issuer, redacts
+// HTTP Basic credentials from captured UI traces, and wires the RFC 9068
+// (https://www.rfc-editor.org/rfc/rfc9068) JWT access token verifier.
 func NewServer(ctx context.Context, cfg Config, logger *slog.Logger) (*Server, error) {
 	if logger == nil {
 		logger = slog.Default()
@@ -90,7 +98,10 @@ func NewServer(ctx context.Context, cfg Config, logger *slog.Logger) (*Server, e
 	}, nil
 }
 
-// Handler returns the root HTTP handler.
+// Handler builds and returns the root [http.Handler] mounting embedded static
+// UI assets, RFC 9728 protected resource metadata and Bearer-protected APIs
+// via [demoapi.MountProtected], OAuth/OIDC callback and front-channel logout
+// endpoints, and playground JSON proxy routes wrapped in trace middleware.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 

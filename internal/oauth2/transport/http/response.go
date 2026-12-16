@@ -36,6 +36,19 @@ func tokenResponseJSON(tr *oauth2.TokenResponse) tokenSuccessResponse {
 	}
 }
 
+// writeTokenError writes an RFC 6749 section 5.2
+// (https://www.rfc-editor.org/rfc/rfc6749#section-5.2) JSON error response.
+//
+// RFC 6749 section 5.1 (https://www.rfc-editor.org/rfc/rfc6749#section-5.1)
+// requires Cache-Control: no-store and Pragma: no-cache on sensitive responses;
+// section 5.2 requires HTTP 401 and a matching WWW-Authenticate header when
+// client authentication via the Authorization header fails:
+//
+//	"If the client attempted to authenticate via the "Authorization"
+//	request header field, the authorization server MUST respond with an
+//	HTTP 401 (Unauthorized) status code and include the "WWW-Authenticate"
+//	response header field matching the authentication scheme used by the
+//	client."
 func writeTokenError(w http.ResponseWriter, err error, wwwAuth bool) {
 	oe := oauth2.AsOAuthError(err)
 	w.Header().Set("Content-Type", "application/json;charset=UTF-8")

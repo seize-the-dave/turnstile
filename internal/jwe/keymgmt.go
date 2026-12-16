@@ -9,11 +9,24 @@ import (
 	"hash"
 )
 
-// Key management algorithms (RFC 7518 section 4).
+// Key management algorithm identifiers ("alg" header parameter for JWE,
+// RFC 7518 section 4, https://www.rfc-editor.org/rfc/rfc7518#section-4).
 const (
-	AlgRSAOAEP    = "RSA-OAEP"
+	// AlgRSAOAEP identifies RSAES OAEP using SHA-1 and MGF1 with SHA-1
+	// (RFC 7518 section 4.3, https://www.rfc-editor.org/rfc/rfc7518#section-4.3).
+	AlgRSAOAEP = "RSA-OAEP"
+
+	// AlgRSAOAEP256 identifies RSAES OAEP using SHA-256 and MGF1 with SHA-256
+	// (RFC 7518 section 4.3, https://www.rfc-editor.org/rfc/rfc7518#section-4.3).
 	AlgRSAOAEP256 = "RSA-OAEP-256"
-	AlgDir        = "dir"
+
+	// AlgDir identifies direct encryption with a shared symmetric key
+	// (RFC 7518 section 4.5, https://www.rfc-editor.org/rfc/rfc7518#section-4.5):
+	//
+	//	"In this case, the shared symmetric key is used directly as the
+	//	Content Encryption Key (CEK) value for the \"enc\" algorithm. An empty
+	//	octet sequence is used as the JWE Encrypted Key value."
+	AlgDir = "dir"
 )
 
 func wrapKey(alg string, cek []byte, key any) ([]byte, error) {
@@ -35,6 +48,8 @@ func wrapKey(alg string, cek []byte, key any) ([]byte, error) {
 func unwrapKey(alg string, encryptedKey []byte, key any, cekLen int) ([]byte, error) {
 	switch alg {
 	case AlgDir:
+		// RFC 7518 section 4.5 (https://www.rfc-editor.org/rfc/rfc7518#section-4.5):
+		// direct encryption requires an empty JWE Encrypted Key; reject non-empty values.
 		if len(encryptedKey) != 0 {
 			return nil, fmt.Errorf("%w: dir must have empty encrypted key", ErrDecrypt)
 		}

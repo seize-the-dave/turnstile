@@ -10,6 +10,14 @@ import (
 	"go.opentelemetry.io/otel/codes"
 )
 
+// tokenExchange handles the OAuth 2.0 Token Exchange grant type
+// (urn:ietf:params:oauth:grant-type:token-exchange) per RFC 8693 section 2.1
+// and 2.2 (https://www.rfc-editor.org/rfc/rfc8693#section-2.1).
+//
+// It validates subject_token (and optional actor_token for delegation), narrows
+// scope and target audiences/resources, emits an RFC 8693 section 4.1 "act"
+// claim on issued JWTs when an actor_token is present, and sets
+// issued_token_type in the response.
 func (s *TokenService) tokenExchange(ctx context.Context, span telemetry.Span, req oauth2.TokenRequest, basicID, basicSecret string) (*oauth2.TokenResponse, error) {
 	client, err := s.authenticateClient(ctx, req, basicID, basicSecret)
 	if err != nil {
@@ -26,6 +34,10 @@ func (s *TokenService) tokenExchange(ctx context.Context, span telemetry.Span, r
 		recordSpanError(span, err)
 		return nil, err
 	}
+	// RFC 8693 section 2.1 (https://www.rfc-editor.org/rfc/rfc8693#section-2.1):
+	//
+	//	"This is REQUIRED when the "actor_token" parameter is present in the
+	//	request but MUST NOT be included otherwise."
 	if (req.ActorToken == "") != (req.ActorTokenType == "") {
 		err := oauth2.NewError(oauth2.ErrInvalidRequest, "actor_token and actor_token_type must both be present or both omitted")
 		recordSpanError(span, err)
@@ -54,6 +66,9 @@ func (s *TokenService) tokenExchange(ctx context.Context, span telemetry.Span, r
 		actorSubject = actor.Subject
 	}
 
+	// Prevent privilege escalation: exchanged tokens cannot carry scopes beyond
+	// what was granted to the subject_token or allowed for the requesting client
+	// (RFC 8693 section 2.1, https://www.rfc-editor.org/rfc/rfc8693#section-2.1).
 	scope := req.Scope
 	if len(scope) == 0 {
 		scope = subject.Scope

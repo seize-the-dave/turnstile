@@ -7,6 +7,21 @@ import (
 	"go-auth/pkg/oauth2/bearer"
 )
 
+// handleUserInfo handles GET and POST /userinfo per OpenID Connect Core 1.0
+// section 5.3 (https://openid.net/specs/openid-connect-core-1_0.html#UserInfo)
+// using RFC 6750 Bearer token authentication
+// (https://www.rfc-editor.org/rfc/rfc6750#section-2).
+//
+// RFC 6750 section 3 (https://www.rfc-editor.org/rfc/rfc6750#section-3):
+//
+//	"If the protected resource request does not include authentication
+//	credentials or does not contain an access token that enables access
+//	to the protected resource, the resource server MUST include the HTTP
+//	"WWW-Authenticate" response header field; it MAY include it in
+//	response to other conditions as well."
+//
+// Missing/invalid tokens return 401 Unauthorized and insufficient scope returns
+// 403 Forbidden with a Bearer WWW-Authenticate challenge (RFC 6750 section 3.1).
 func (s *Server) handleUserInfo(w http.ResponseWriter, r *http.Request) {
 	inst, ok := IssuerInstanceFromContext(r.Context())
 	if !ok {
