@@ -14,6 +14,7 @@ OAuth 2.0 authorization server implementing [RFC 6749](https://www.rfc-editor.or
 | JWA | `internal/jwa` | RFC 7518 RS*/ES*, key generation, rotatable `KeySet` (kid/alg → key) |
 | JWK | `internal/jwk` | RFC 7517 public JWK/JWKS representation |
 | JWE | `internal/jwe` | RFC 7516 compact encrypt/decrypt; RSA-OAEP* + AES-GCM |
+| SD-JWT | `internal/sdjwt` | RFC 9901 selective disclosure issuance, presentation, verification, and KB-JWT |
 | Storage | `internal/store/memory` | In-memory clients, codes, tokens |
 | Observability | `internal/telemetry` | OpenTelemetry traces, metrics, log correlation |
 
@@ -69,6 +70,7 @@ OAuth 2.0 authorization server implementing [RFC 6749](https://www.rfc-editor.or
 | RFC 10070 Assertion aud | Client-auth JWT `aud` must be sole AS issuer; grants may use issuer or token endpoint; `typ=client-authentication+jwt` accepted (missing typ allowed) |
 | RFC 8252 OAuth for Native Apps | `application_type=native` (public); private-use / loopback / claimed-HTTPS redirect registration; loopback any-port match; PKCE + S256 required |
 | RFC 9470 Step-Up Authentication | Authorize `acr_values` / `max_age`; `acr` + `auth_time` on ID Token, JWT access tokens, and introspection; `unmet_authentication_requirements`; RS `insufficient_user_authentication` challenge helpers; metadata `acr_values_supported` |
+| RFC 9901 Selective Disclosure for JWTs (SD-JWT) | `internal/sdjwt` salted object/array/recursive disclosures, `_sd`/`_sd_alg` (`sha-256`/`sha-384`/`sha-512`), decoy digests, and `kb+jwt` Key Binding via `cnf.jwk` |
 
 ## JWT Best Current Practices (RFC 8725)
 
